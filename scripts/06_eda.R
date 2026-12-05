@@ -474,3 +474,9 @@ active_summary <- active_analysis %>%
   )
 
 View(active_summary)
+
+top_active <- active_analysis %>%
+  arrange(desc(active)) %>%
+  slice_head(n = 10)
+
+View(top_active)
