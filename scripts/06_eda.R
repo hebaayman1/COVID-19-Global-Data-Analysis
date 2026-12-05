@@ -498,3 +498,130 @@ top_active_sensitivity <- active_analysis %>%
   slice_head(n = 10)
 
 View(top_active_sensitivity)
+
+
+top_active_plot <- ggplot(
+  top_active,
+  aes(
+    x = reorder(country, active),
+    y = active
+  )
+) +
+  geom_col(fill = "darkorange") +
+  coord_flip() +
+  scale_y_continuous(
+    labels = scales::label_comma()
+  ) +
+  labs(
+    title = "Top 10 Countries by Active Cases",
+    subtitle = "Historical COVID-19 Dataset",
+    x = "Country",
+    y = "Active Cases"
+  ) +
+  theme_minimal()
+
+print(top_active_plot)
+
+
+top_active_pct_plot <- ggplot(
+  top_active_pct,
+  aes(
+    x = reorder(country, active_case_pct),
+    y = active_case_pct,
+    fill = zero_recovered_flag
+  )
+) +
+  geom_col() +
+  coord_flip() +
+  scale_fill_manual(
+    values = c(
+      "FALSE" = "darkorange",
+      "TRUE" = "firebrick"
+    ),
+    labels = c(
+      "Reported recoveries",
+      "Zero reported recoveries"
+    )
+  ) +
+  scale_y_continuous(
+    limits = c(0, 100),
+    labels = scales::label_number(suffix = "%")
+  ) +
+  labs(
+    title = "Top 10 Countries by Active Case Percentage",
+    subtitle = "Countries with at least 1,000 confirmed cases",
+    x = "Country",
+    y = "Active Case Percentage",
+    fill = "Recovery Reporting"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+
+print(top_active_pct_plot)
+
+active_distribution_plot <- ggplot(
+  active_analysis,
+  aes(x = active_case_pct)
+) +
+  geom_histogram(
+    binwidth = 5,
+    boundary = 0,
+    fill = "darkorange",
+    color = "white"
+  ) +
+  scale_x_continuous(
+    breaks = seq(0, 100, 10),
+    labels = scales::label_number(suffix = "%")
+  ) +
+  labs(
+    title = "Distribution of Active Case Percentages",
+    x = "Active Case Percentage",
+    y = "Number of Countries"
+  ) +
+  theme_minimal()
+
+print(active_distribution_plot)
+
+write_csv(
+  active_summary,
+  "results/active_summary.csv"
+)
+
+write_csv(
+  top_active,
+  "results/top_10_active.csv"
+)
+
+write_csv(
+  top_active_pct,
+  "results/top_10_active_pct.csv"
+)
+
+write_csv(
+  top_active_sensitivity,
+  "results/top_10_active_sensitivity.csv"
+)
+
+ggsave(
+  "visualizations/top_10_active.png",
+  plot = top_active_plot,
+  width = 10,
+  height = 6,
+  dpi = 300
+)
+
+ggsave(
+  "visualizations/top_10_active_pct.png",
+  plot = top_active_pct_plot,
+  width = 10,
+  height = 6,
+  dpi = 300
+)
+
+ggsave(
+  "visualizations/active_distribution.png",
+  plot = active_distribution_plot,
+  width = 10,
+  height = 6,
+  dpi = 300
+)
