@@ -446,3 +446,31 @@ ggsave(
   height = 6,
   dpi = 300
 )
+
+
+active_analysis <- covid %>%
+  select(
+    country,
+    who_region,
+    confirmed,
+    deaths,
+    recovered,
+    active,
+    active_case_pct,
+    zero_recovered_flag
+  )
+
+View(active_analysis)
+
+active_summary <- active_analysis %>%
+  summarise(
+    min_rate = min(active_case_pct),
+    median_rate = median(active_case_pct),
+    mean_rate = mean(active_case_pct),
+    max_rate = max(active_case_pct),
+    sd_rate = sd(active_case_pct),
+    zero_active_countries = sum(active == 0),
+    full_active_countries = sum(active_case_pct == 100)
+  )
+
+View(active_summary)
