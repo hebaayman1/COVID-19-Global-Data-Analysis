@@ -1004,3 +1004,228 @@ ggsave(
   height = 6,
   dpi = 300
 )
+
+########################################
+
+library(tidyverse)
+
+covid <- readRDS(
+  "data/processed/covid_features.rds"
+)
+
+#Correlation Analysis
+
+correlation_data <- covid %>%
+  select(
+    confirmed,
+    deaths,
+    recovered,
+    active,
+    new_cases,
+    new_deaths,
+    new_recovered,
+    weekly_change
+  )
+
+head(correlation_data)
+
+pearson_matrix <- cor(
+  correlation_data,
+  method = "pearson"
+)
+
+round(pearson_matrix, 3)
+spearman_matrix <- cor(
+  correlation_data,
+  method = "spearman"
+)
+
+round(spearman_matrix, 3)
+cor(
+  covid$confirmed,
+  covid$deaths,
+  method = "pearson"
+)
+
+cor(
+  covid$confirmed,
+  covid$deaths,
+  method = "spearman"
+)
+
+confirmed_deaths_plot <- ggplot(
+  covid,
+  aes(x = confirmed, y = deaths)
+) +
+  geom_point(
+    color = "steelblue",
+    size = 2,
+    alpha = 0.7
+  ) +
+  geom_smooth(
+    method = "lm",
+    formula = y ~ x,
+    se = FALSE,
+    color = "firebrick"
+  ) +
+  scale_x_continuous(
+    labels = scales::label_comma()
+  ) +
+  scale_y_continuous(
+    labels = scales::label_comma()
+  ) +
+  labs(
+    title = "Relationship Between Confirmed Cases and Deaths",
+    x = "Confirmed Cases",
+    y = "Reported Deaths"
+  ) +
+  theme_minimal()
+
+print(confirmed_deaths_plot)
+
+
+confirmed_deaths_log_plot <- ggplot(
+  covid,
+  aes(
+    x = log10(confirmed + 1),
+    y = log10(deaths + 1)
+  )
+) +
+  geom_point(
+    color = "steelblue",
+    alpha = 0.7
+  ) +
+  geom_smooth(
+    method = "lm",
+    formula = y ~ x,
+    se = FALSE,
+    color = "firebrick"
+  ) +
+  labs(
+    title = "Confirmed Cases vs Deaths",
+    subtitle = "Log-transformed variables",
+    x = "log10(Confirmed + 1)",
+    y = "log10(Deaths + 1)"
+  ) +
+  theme_minimal()
+
+print(confirmed_deaths_log_plot)
+
+pearson_long <- as.data.frame(pearson_matrix) %>%
+  rownames_to_column("variable_1") %>%
+  pivot_longer(
+    cols = -variable_1,
+    names_to = "variable_2",
+    values_to = "correlation"
+  ) %>%
+  mutate(method = "Pearson")
+spearman_long <- as.data.frame(spearman_matrix) %>%
+  rownames_to_column("variable_1") %>%
+  pivot_longer(
+    cols = -variable_1,
+    names_to = "variable_2",
+    values_to = "correlation"
+  ) %>%
+  mutate(method = "Spearman")
+correlation_long <- bind_rows(
+  pearson_long,
+  spearman_long
+
+)
+
+
+correlation_heatmap <- ggplot(
+  correlation_long,
+  aes(
+    x = variable_1,
+    y = variable_2,
+    fill = correlation
+  )
+) +
+  geom_tile(color = "white") +
+  geom_text(
+    aes(label = round(correlation, 2)),
+    size = 3
+  ) +
+  scale_fill_gradient2(
+    low = "firebrick",
+    mid = "white",
+    high = "steelblue",
+    midpoint = 0,
+    limits = c(-1, 1)
+  ) +
+  facet_wrap(~ method) +
+  labs(
+    title = "COVID-19 Correlation Analysis",
+    subtitle = "Pearson vs Spearman Correlation",
+    x = NULL,
+    y = NULL,
+    fill = "Correlation"
+  ) +
+  theme_minimal() +
+  theme(
+    aspect.ratio = 1,
+    axis.text.x = element_text(
+      angle = 45,
+      hjust = 1
+    )
+  )
+
+print(correlation_heatmap)
+
+rate_correlation_data <- covid %>%
+  transmute(
+    cfr = deaths / confirmed * 100,
+    
+    recovery_rate =
+      recovered / confirmed * 100,
+    
+    active_case_pct,
+    
+    weekly_growth_pct =
+      weekly_change / confirmed_last_week * 100
+  )
+
+rate_correlation_matrix <- cor(
+  rate_correlation_data,
+  method = "spearman"
+)
+
+round(rate_correlation_matrix, 3)
+write_csv(
+  correlation_long,
+  "results/correlation_analysis.csv"
+)
+
+write_csv(
+  as.data.frame(rate_correlation_matrix) %>%
+    rownames_to_column("variable"),
+  "results/rate_correlation.csv"
+)
+
+ggsave(
+  "visualizations/correlation_heatmap.png",
+  plot = correlation_heatmap,
+  width = 14,
+  height = 8,
+  dpi = 300
+)
+
+ggsave(
+  "visualizations/confirmed_deaths.png",
+  plot = confirmed_deaths_plot,
+  width = 10,
+  height = 6,
+  dpi = 300
+)
+
+ggsave(
+  "visualizations/confirmed_deaths_log.png",
+  plot = confirmed_deaths_log_plot,
+  width = 10,
+  height = 6,
+  dpi = 300
+)
+
+
+#install.packages(c("ggplot2", "S7", "rlang", "scales"))
