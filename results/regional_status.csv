@@ -1,0 +1,19 @@
+who_region,case_type,percentage
+Americas,cfr,3.8773719958829256
+Americas,recovery_rate,50.554037961889684
+Americas,active_rate,45.56859004222739
+Europe,cfr,6.399228009624422
+Europe,recovery_rate,60.42458258360375
+Europe,active_rate,33.176189406771826
+South-East Asia,cfr,2.252986846270658
+South-East Asia,recovery_rate,63.03791702378416
+South-East Asia,active_rate,34.70909612994518
+Eastern Mediterranean,cfr,2.5718030728280645
+Eastern Mediterranean,recovery_rate,80.59063125526583
+Eastern Mediterranean,active_rate,16.837565671906106
+Africa,cfr,1.690110853462425
+Africa,recovery_rate,60.9293051643582
+Africa,active_rate,37.380583982179374
+Western Pacific,cfr,2.820865307015744
+Western Pacific,recovery_rate,70.70800333757369
+Western Pacific,active_rate,26.47113135541056

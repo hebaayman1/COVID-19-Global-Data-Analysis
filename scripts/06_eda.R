@@ -625,3 +625,185 @@ ggsave(
   height = 6,
   dpi = 300
 )
+
+
+# WHO
+
+region_summary <- covid %>%
+  group_by(who_region) %>%
+  summarise(
+    countries = n_distinct(country),
+    total_confirmed = sum(confirmed),
+    total_deaths = sum(deaths),
+    total_recovered = sum(recovered),
+    total_active = sum(active),
+    total_new_cases = sum(new_cases),
+    total_new_deaths = sum(new_deaths),
+    total_new_recovered = sum(new_recovered),
+    zero_recovered_countries = sum(zero_recovered_flag),
+    .groups = "drop"
+  ) %>%
+  arrange(desc(total_confirmed))
+
+View(region_summary)
+
+
+region_summary <- region_summary %>%
+  mutate(
+    cfr = total_deaths / total_confirmed * 100,
+    
+    recovery_rate =
+      total_recovered / total_confirmed * 100,
+    
+    active_rate =
+      total_active / total_confirmed * 100,
+    
+    global_share_pct =
+      total_confirmed / sum(total_confirmed) * 100
+  )
+
+View(region_summary)
+
+regional_confirmed_plot <- ggplot(
+  region_summary,
+  aes(
+    x = reorder(who_region, total_confirmed),
+    y = total_confirmed
+  )
+) +
+  geom_col(fill = "steelblue") +
+  coord_flip() +
+  scale_y_continuous(
+    labels = scales::label_comma()
+  ) +
+  labs(
+    title = "Confirmed Cases by WHO Region",
+    x = "WHO Region",
+    y = "Confirmed Cases"
+  ) +
+  theme_minimal()
+
+print(regional_confirmed_plot)
+
+regional_status <- region_summary %>%
+  select(
+    who_region,
+    cfr,
+    recovery_rate,
+    active_rate
+  ) %>%
+  pivot_longer(
+    cols = c(cfr, recovery_rate, active_rate),
+    names_to = "case_type",
+    values_to = "percentage"
+  )
+
+View(regional_status)
+
+regional_status_plot <- ggplot(
+  regional_status,
+  aes(
+    x = who_region,
+    y = percentage,
+    fill = case_type
+  )
+) +
+  geom_col() +
+  coord_flip() +
+  scale_fill_manual(
+    values = c(
+      "cfr" = "firebrick",
+      "recovery_rate" = "seagreen",
+      "active_rate" = "darkorange"
+    ),
+    breaks = c(
+      "cfr",
+      "recovery_rate",
+      "active_rate"
+    ),
+    labels = c(
+      "Deaths",
+      "Recovered",
+      "Active"
+    )
+  ) +
+  scale_y_continuous(
+    labels = scales::label_number(suffix = "%")
+  ) +
+  labs(
+    title = "COVID-19 Case Status by WHO Region",
+    x = "WHO Region",
+    y = "Percentage",
+    fill = "Case Status"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+
+print(regional_status_plot)
+
+regional_cfr_plot <- ggplot(
+  region_summary,
+  aes(
+    x = reorder(who_region, cfr),
+    y = cfr
+  )
+) +
+  geom_col(fill = "firebrick") +
+  coord_flip() +
+  scale_y_continuous(
+    labels = scales::label_number(suffix = "%")
+  ) +
+  labs(
+    title = "Case Fatality Ratio by WHO Region",
+    x = "WHO Region",
+    y = "Case Fatality Ratio (%)"
+  ) +
+  theme_minimal()
+
+print(regional_cfr_plot)
+
+
+region_summary %>%
+  summarise(
+    countries = sum(countries),
+    regions = n(),
+    confirmed = sum(total_confirmed),
+    deaths = sum(total_deaths),
+    recovered = sum(total_recovered),
+    active = sum(total_active),
+    global_share = sum(global_share_pct)
+  )
+
+write_csv(
+  region_summary,
+  "results/region_summary.csv"
+)
+
+write_csv(
+  regional_status,
+  "results/regional_status.csv"
+)
+
+ggsave(
+  "visualizations/regional_confirmed.png",
+  plot = regional_confirmed_plot,
+  width = 10,
+  height = 6,
+  dpi = 300
+)
+
+ggsave(
+  "visualizations/regional_status.png",
+  plot = regional_status_plot,
+  width = 10,
+  height = 6,
+  dpi = 300
+)
+
+ggsave(
+  "visualizations/regional_cfr.png",
+  plot = regional_cfr_plot,
+  width = 10,
+  height = 6,
+  dpi = 300
+)
