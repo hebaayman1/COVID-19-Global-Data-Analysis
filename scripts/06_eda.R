@@ -807,3 +807,200 @@ ggsave(
   height = 6,
   dpi = 300
 )
+
+
+#Prepare Weekly Growth Data
+
+growth_analysis <- covid %>%
+  select(
+    country,
+    who_region,
+    confirmed,
+    confirmed_last_week,
+    weekly_change,
+    weekly_growth_pct,
+    negative_growth_flag
+  ) %>%
+  mutate(
+    calculated_change =
+      confirmed - confirmed_last_week,
+    
+    calculated_growth_pct =
+      calculated_change / confirmed_last_week * 100
+  )
+
+View(growth_analysis)
+
+global_growth <- growth_analysis %>%
+  summarise(
+    total_last_week = sum(confirmed_last_week),
+    total_current = sum(confirmed),
+    total_weekly_change = sum(calculated_change),
+    
+    global_growth_pct =
+      total_weekly_change / total_last_week * 100,
+    
+    increasing_countries = sum(calculated_change > 0),
+    
+    decreasing_countries = sum(calculated_change < 0),
+    
+    unchanged_countries = sum(calculated_change == 0)
+  )
+
+View(global_growth)
+
+top_weekly_change <- growth_analysis %>%
+  arrange(desc(calculated_change)) %>%
+  slice_head(n = 10)
+
+View(top_weekly_change)
+
+top_growth_all <- growth_analysis %>%
+  arrange(desc(calculated_growth_pct)) %>%
+  slice_head(n = 10)
+
+View(top_growth_all)
+
+top_growth <- growth_analysis %>%
+  filter(confirmed_last_week >= 1000) %>%
+  arrange(desc(calculated_growth_pct)) %>%
+  slice_head(n = 10)
+
+View(top_growth)
+
+
+regional_growth <- growth_analysis %>%
+  group_by(who_region) %>%
+  summarise(
+    countries = n(),
+    total_last_week = sum(confirmed_last_week),
+    total_current = sum(confirmed),
+    total_weekly_change = sum(calculated_change),
+    
+    growth_pct =
+      total_weekly_change / total_last_week * 100,
+    
+    .groups = "drop"
+  ) %>%
+  arrange(desc(growth_pct))
+
+View(regional_growth)
+
+
+weekly_change_plot <- ggplot(
+  top_weekly_change,
+  aes(
+    x = reorder(country, calculated_change),
+    y = calculated_change
+  )
+) +
+  geom_col(fill = "steelblue") +
+  coord_flip() +
+  scale_y_continuous(
+    labels = scales::label_comma()
+  ) +
+  labs(
+    title = "Top 10 Countries by Weekly Case Increase",
+    x = "Country",
+    y = "Weekly Case Increase"
+  ) +
+  theme_minimal()
+
+print(weekly_change_plot)
+
+weekly_growth_plot <- ggplot(
+  top_growth,
+  aes(
+    x = reorder(country, calculated_growth_pct),
+    y = calculated_growth_pct
+  )
+) +
+  geom_col(fill = "purple4") +
+  coord_flip() +
+  scale_y_continuous(
+    labels = scales::label_number(suffix = "%")
+  ) +
+  labs(
+    title = "Top 10 Countries by Weekly Growth Rate",
+    subtitle = "At least 1,000 confirmed cases in the previous week",
+    x = "Country",
+    y = "Weekly Growth Rate (%)"
+  ) +
+  theme_minimal()
+
+print(weekly_growth_plot)
+
+regional_growth_plot <- ggplot(
+  regional_growth,
+  aes(
+    x = reorder(who_region, growth_pct),
+    y = growth_pct
+  )
+) +
+  geom_col(fill = "purple4") +
+  coord_flip() +
+  scale_y_continuous(
+    labels = scales::label_number(suffix = "%")
+  ) +
+  labs(
+    title = "Weekly COVID-19 Growth by WHO Region",
+    x = "WHO Region",
+    y = "Weekly Growth Rate (%)"
+  ) +
+  theme_minimal()
+
+print(regional_growth_plot)
+
+negative_growth <- growth_analysis %>%
+  filter(calculated_change < 0)
+
+View(negative_growth)
+
+write_csv(
+  global_growth,
+  "results/global_growth.csv"
+)
+
+write_csv(
+  top_weekly_change,
+  "results/top_10_weekly_change.csv"
+)
+
+write_csv(
+  top_growth_all,
+  "results/top_10_growth_all.csv"
+)
+
+write_csv(
+  top_growth,
+  "results/top_10_growth.csv"
+)
+
+write_csv(
+  regional_growth,
+  "results/regional_growth.csv"
+)
+
+ggsave(
+  "visualizations/weekly_change.png",
+  plot = weekly_change_plot,
+  width = 10,
+  height = 6,
+  dpi = 300
+)
+
+ggsave(
+  "visualizations/weekly_growth.png",
+  plot = weekly_growth_plot,
+  width = 10,
+  height = 6,
+  dpi = 300
+)
+
+ggsave(
+  "visualizations/regional_growth.png",
+  plot = regional_growth_plot,
+  width = 10,
+  height = 6,
+  dpi = 300
+)

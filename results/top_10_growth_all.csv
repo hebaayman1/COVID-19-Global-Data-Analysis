@@ -1,0 +1,11 @@
+country,who_region,confirmed,confirmed_last_week,weekly_change,weekly_growth_pct,negative_growth_flag,calculated_change,calculated_growth_pct
+Papua New Guinea,Western Pacific,62,19,43,226.32,FALSE,43,226.3157894736842
+Gambia,Africa,326,112,214,191.07,FALSE,214,191.07142857142858
+Bahamas,Americas,382,174,208,119.54,FALSE,208,119.54022988505749
+Zimbabwe,Africa,2704,1713,991,57.85,FALSE,991,57.85172212492703
+Libya,Eastern Mediterranean,2827,1980,847,42.78,FALSE,847,42.77777777777778
+Ethiopia,Africa,14547,10207,4340,42.52,FALSE,4340,42.51983932595278
+Botswana,Africa,739,522,217,41.57,FALSE,217,41.57088122605364
+Lesotho,Africa,505,359,146,40.67,FALSE,146,40.66852367688023
+Suriname,Americas,1483,1079,404,37.44,FALSE,404,37.442075996292864
+Costa Rica,Americas,15841,11534,4307,37.34,FALSE,4307,37.34177215189873
