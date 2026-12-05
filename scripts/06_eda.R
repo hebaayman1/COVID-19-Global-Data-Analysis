@@ -296,3 +296,153 @@ top_cfr_plot <- ggplot(
   theme_minimal()
 
 print(top_cfr_plot)
+
+
+write_csv(
+  top_deaths,
+  "results/top_10_deaths.csv"
+)
+
+write_csv(
+  top_cfr_all,
+  "results/top_10_cfr_all.csv"
+)
+
+write_csv(
+  top_cfr,
+  "results/top_10_cfr.csv"
+)
+
+ggsave(
+  "visualizations/top_10_deaths.png",
+  plot = top_deaths_plot,
+  width = 10,
+  height = 6,
+  dpi = 300
+)
+
+ggsave(
+  "visualizations/top_10_cfr.png",
+  plot = top_cfr_plot,
+  width = 10,
+  height = 6,
+  dpi = 300
+)
+
+recovery_analysis <- covid %>%
+  mutate(
+    recovery_rate = recovered / confirmed * 100
+  ) %>%
+  select(
+    country,
+    who_region,
+    confirmed,
+    recovered,
+    recovery_rate,
+    zero_recovered_flag
+  )
+recovery_summary <- recovery_analysis %>%
+  summarise(
+    min_rate = min(recovery_rate),
+    median_rate = median(recovery_rate),
+    mean_rate = mean(recovery_rate),
+    max_rate = max(recovery_rate),
+    sd_rate = sd(recovery_rate),
+    zero_recovery_countries = sum(recovery_rate == 0),
+    full_recovery_countries = sum(recovery_rate == 100)
+  )
+
+View(recovery_summary)
+
+top_recovery <- recovery_analysis %>%
+  filter(confirmed >= 1000) %>%
+  arrange(desc(recovery_rate)) %>%
+  slice_head(n = 10)
+
+View(top_recovery)
+
+
+lowest_recovery <- recovery_analysis %>%
+  filter(confirmed >= 1000) %>%
+  arrange(recovery_rate) %>%
+  slice_head(n = 10)
+
+View(lowest_recovery)
+
+
+top_recovery_plot <- ggplot(
+  top_recovery,
+  aes(
+    x = reorder(country, recovery_rate),
+    y = recovery_rate
+  )
+) +
+  geom_col(fill = "seagreen") +
+  coord_flip() +
+  scale_y_continuous(
+    limits = c(0, 100),
+    labels = scales::label_number(suffix = "%")
+  ) +
+  labs(
+    title = "Top 10 Countries by Recovery Rate",
+    subtitle = "Countries with at least 1,000 confirmed cases",
+    x = "Country",
+    y = "Recovery Rate (%)"
+  ) +
+  theme_minimal()
+
+print(top_recovery_plot)
+
+recovery_distribution_plot <- ggplot(
+  recovery_analysis,
+  aes(x = recovery_rate)
+) +
+  geom_histogram(
+    binwidth = 5,
+    boundary = 0,
+    fill = "seagreen",
+    color = "white"
+  ) +
+  scale_x_continuous(
+    breaks = seq(0, 100, 10),
+    labels = scales::label_number(suffix = "%")
+  ) +
+  labs(
+    title = "Distribution of Recovery Rates",
+    x = "Recovery Rate (%)",
+    y = "Number of Countries"
+  ) +
+  theme_minimal()
+
+print(recovery_distribution_plot)
+
+write_csv(
+  recovery_summary,
+  "results/recovery_summary.csv"
+)
+
+write_csv(
+  top_recovery,
+  "results/top_10_recovery.csv"
+)
+
+write_csv(
+  lowest_recovery,
+  "results/lowest_10_recovery.csv"
+)
+
+ggsave(
+  "visualizations/top_10_recovery.png",
+  plot = top_recovery_plot,
+  width = 10,
+  height = 6,
+  dpi = 300
+)
+
+ggsave(
+  "visualizations/recovery_distribution.png",
+  plot = recovery_distribution_plot,
+  width = 10,
+  height = 6,
+  dpi = 300
+)

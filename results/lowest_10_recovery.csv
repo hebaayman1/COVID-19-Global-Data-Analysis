@@ -1,0 +1,11 @@
+country,who_region,confirmed,recovered,recovery_rate,zero_recovered_flag
+Canada,Americas,116458,0,0,TRUE
+Mozambique,Africa,1701,0,0,TRUE
+Serbia,Europe,24141,0,0,TRUE
+Sweden,Europe,79395,0,0,TRUE
+Netherlands,Europe,53413,189,0.35384644187744557,FALSE
+United Kingdom,Europe,301708,1437,0.47628833176448754,FALSE
+Namibia,Africa,1843,101,5.480195333695062,FALSE
+Honduras,Americas,39741,5039,12.679600412672052,FALSE
+Zimbabwe,Africa,2704,542,20.04437869822485,FALSE
+Libya,Eastern Mediterranean,2827,577,20.410328970640254,FALSE

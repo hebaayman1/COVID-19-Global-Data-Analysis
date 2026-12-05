@@ -1,0 +1,11 @@
+country,who_region,confirmed,recovered,recovery_rate,zero_recovered_flag
+Djibouti,Eastern Mediterranean,5059,4977,98.37912630954733,FALSE
+Iceland,Europe,1854,1823,98.3279395900755,FALSE
+New Zealand,Western Pacific,1557,1514,97.23827874116891,FALSE
+Qatar,Eastern Mediterranean,109597,106328,97.0172541219194,FALSE
+Malaysia,Western Pacific,8904,8601,96.59703504043127,FALSE
+Norway,Europe,9132,8752,95.83880858519493,FALSE
+Estonia,Europe,2034,1923,94.54277286135692,FALSE
+Thailand,South-East Asia,3297,3111,94.35850773430391,FALSE
+Finland,Europe,7398,6920,93.53879426872128,FALSE
+Cuba,Americas,2532,2351,92.85150078988941,FALSE
