@@ -480,3 +480,21 @@ top_active <- active_analysis %>%
   slice_head(n = 10)
 
 View(top_active)
+
+top_active_pct <- active_analysis %>%
+  filter(confirmed >= 1000) %>%
+  arrange(desc(active_case_pct)) %>%
+  slice_head(n = 10)
+
+View(top_active_pct)
+
+
+top_active_sensitivity <- active_analysis %>%
+  filter(
+    confirmed >= 1000,
+    zero_recovered_flag == FALSE
+  ) %>%
+  arrange(desc(active_case_pct)) %>%
+  slice_head(n = 10)
+
+View(top_active_sensitivity)
