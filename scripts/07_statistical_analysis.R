@@ -243,4 +243,196 @@ ggsave(
 )
 
 
-summary(log_model)
+
+smearing_factor <- mean(
+  10^residuals(log_model)
+)
+
+10^predict(log_model) * smearing_factor - 1
+# Cross-validation configuration
+
+set.seed(42)
+
+k <- 10
+
+fold_id <- sample(
+  rep(
+    1:k,
+    length.out = nrow(covid_log)
+  )
+)
+
+table(fold_id)
+
+cv_results <- tibble()
+
+for (i in 1:k) {
+  
+  # Split training and testing data
+  
+  train_data <- covid_log[fold_id != i, ]
+  
+  test_data <- covid_log[fold_id == i, ]
+  
+  
+  # Linear Regression
+  
+  linear_cv_model <- lm(
+    deaths ~ confirmed,
+    data = train_data
+  )
+  
+  linear_predictions <- predict(
+    linear_cv_model,
+    newdata = test_data
+  )
+  
+  
+  # Log-transformed Regression
+  
+  log_cv_model <- lm(
+    log_deaths ~ log_confirmed,
+    data = train_data
+  )
+  
+  log_predictions <- predict(
+    log_cv_model,
+    newdata = test_data
+  )
+  
+  
+  # Direct back transformation
+  
+  naive_predictions <-
+    10^log_predictions - 1
+  
+  
+  # Smearing correction
+  
+  smearing_factor <- mean(
+    10^residuals(log_cv_model)
+  )
+  
+  corrected_predictions <-
+    10^log_predictions *
+    smearing_factor - 1
+  
+  
+  # Store testing results
+  
+  fold_results <- tibble(
+    fold = i,
+    
+    country = test_data$country,
+    
+    actual_deaths = test_data$deaths,
+    
+    linear = pmax(0, linear_predictions),
+    
+    log_naive = pmax(0, naive_predictions),
+    
+    log_smearing = pmax(0, corrected_predictions)
+  )
+  
+  cv_results <- bind_rows(
+    cv_results,
+    fold_results
+  )
+}
+
+View(cv_results)
+
+dim(cv_results)
+
+n_distinct(cv_results$country)
+
+colSums(is.na(cv_results))
+
+cv_long <- cv_results %>%
+  pivot_longer(
+    cols = c(
+      linear,
+      log_naive,
+      log_smearing
+    ),
+    names_to = "model",
+    values_to = "predicted_deaths"
+  ) %>%
+  mutate(
+    error = actual_deaths - predicted_deaths
+  )
+
+
+model_comparison <- cv_long %>%
+  group_by(model) %>%
+  summarise(
+    observations = n(),
+    
+    MAE = mean(abs(error)),
+    
+    RMSE = sqrt(mean(error^2)),
+    
+    mean_error = mean(error),
+    
+    .groups = "drop"
+  ) %>%
+  arrange(RMSE)
+
+View(model_comparison)
+
+
+model_metrics_long <- model_comparison %>%
+  select(model, MAE, RMSE) %>%
+  pivot_longer(
+    cols = c(MAE, RMSE),
+    names_to = "metric",
+    values_to = "value"
+  )
+
+model_comparison_plot <- ggplot(
+  model_metrics_long,
+  aes(
+    x = model,
+    y = value,
+    fill = metric
+  )
+) +
+  geom_col(position = "dodge") +
+  scale_fill_manual(
+    values = c(
+      "MAE" = "steelblue",
+      "RMSE" = "darkorange"
+    )
+  ) +
+  scale_y_continuous(
+    labels = scales::label_comma()
+  ) +
+  labs(
+    title = "Regression Model Performance",
+    subtitle = "10-Fold Cross-Validation",
+    x = "Model",
+    y = "Prediction Error",
+    fill = "Metric"
+  ) +
+  theme_minimal()
+
+print(model_comparison_plot)
+
+
+write_csv(
+  cv_results,
+  "results/cross_validation_results.csv"
+)
+
+write_csv(
+  model_comparison,
+  "results/model_comparison.csv"
+)
+
+ggsave(
+  "visualizations/model_comparison.png",
+  plot = model_comparison_plot,
+  width = 10,
+  height = 6,
+  dpi = 300
+)
