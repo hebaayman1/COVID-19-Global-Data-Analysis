@@ -436,3 +436,117 @@ ggsave(
   height = 6,
   dpi = 300
 )
+
+
+# fix the problem that appear in the model 
+# Initialize cross-validation
+set.seed(42)
+
+k <- 10
+
+fold_id <- sample(
+  rep(1:k, length.out = nrow(covid_log))
+)
+
+cv_results <- tibble()
+
+# Cross-validation loop
+for (i in 1:k) {
+  
+  train_data <- covid_log[fold_id != i, ]
+  test_data <- covid_log[fold_id == i, ]
+  
+  # Linear Regression
+  linear_cv_model <- lm(
+    deaths ~ confirmed,
+    data = train_data
+  )
+  
+  linear_predictions <- predict(
+    linear_cv_model,
+    newdata = test_data
+  )
+  
+  # Log Regression
+  log_cv_model <- lm(
+    log_deaths ~ log_confirmed,
+    data = train_data
+  )
+  
+  log_predictions <- predict(
+    log_cv_model,
+    newdata = test_data
+  )
+  
+  naive_predictions <- 10^log_predictions - 1
+  
+  # Smearing Correction
+  smearing_factor <- mean(
+    10^residuals(log_cv_model)
+  )
+  
+  corrected_predictions <-
+    10^log_predictions * smearing_factor - 1
+  
+  # Store results
+  fold_results <- tibble(
+    fold = i,
+    country = test_data$country,
+    actual_deaths = test_data$deaths,
+    linear = pmax(0, linear_predictions),
+    log_naive = pmax(0, naive_predictions),
+    log_smearing = pmax(0, corrected_predictions)
+  )
+  
+  cv_results <- bind_rows(
+    cv_results,
+    fold_results
+  )
+}
+
+# Data Validation
+stopifnot(
+  nrow(cv_results) == nrow(covid_log),
+  n_distinct(cv_results$country) == nrow(covid_log),
+  sum(duplicated(cv_results)) == 0,
+  sum(is.na(cv_results)) == 0,
+  n_distinct(cv_results$fold) == k
+)
+
+# Display results
+dim(cv_results)
+table(cv_results$fold)
+View(cv_results)
+
+
+regional_stat_data <- covid %>%
+  mutate(
+    cfr = deaths / confirmed * 100
+  ) %>%
+  select(
+    country,
+    who_region,
+    confirmed,
+    cfr
+  )
+
+head(regional_stat_data)
+
+
+regional_stat_summary <- regional_stat_data %>%
+  group_by(who_region) %>%
+  summarise(
+    countries = n(),
+    mean_cfr = mean(cfr),
+    median_cfr = median(cfr),
+    sd_cfr = sd(cfr),
+    iqr_cfr = IQR(cfr),
+    min_cfr = min(cfr),
+    max_cfr = max(cfr),
+    .groups = "drop"
+  )
+
+View(regional_stat_summary)
+
+
+
