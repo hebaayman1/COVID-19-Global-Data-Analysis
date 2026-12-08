@@ -622,3 +622,55 @@ print(regional_test)
 
 print(regional_sensitivity_test)
 print(pairwise_results)
+
+
+H <- as.numeric(regional_test$statistic)
+
+k_regions <- n_distinct(
+  regional_stat_data$who_region
+)
+
+n <- nrow(regional_stat_data)
+
+effect_size <- (H - k_regions + 1) /
+  (n - k_regions)
+
+effect_size
+
+
+
+regional_test_results <- tibble(
+  analysis = c(
+    "All countries",
+    "Confirmed cases >= 1000"
+  ),
+  
+  statistic = c(
+    as.numeric(regional_test$statistic),
+    as.numeric(regional_sensitivity_test$statistic)
+  ),
+  
+  p_value = c(
+    regional_test$p.value,
+    regional_sensitivity_test$p.value
+  )
+) %>%
+  mutate(
+    significant = p_value < 0.05
+  )
+
+write_csv(
+  regional_test_results,
+  "results/regional_test_results.csv"
+)
+
+write_csv(
+  as.data.frame(pairwise_results$p.value) %>%
+    rownames_to_column("region"),
+  "results/regional_pairwise_results.csv"
+)
+
+saveRDS(
+  regional_test,
+  "results/regional_test.rds"
+)
