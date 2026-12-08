@@ -549,4 +549,76 @@ regional_stat_summary <- regional_stat_data %>%
 View(regional_stat_summary)
 
 
+regional_cfr_boxplot <- ggplot(
+  regional_stat_data,
+  aes(
+    x = who_region,
+    y = cfr,
+    fill = who_region
+  )
+) +
+  geom_boxplot(alpha = 0.7) +
+  coord_flip() +
+  scale_y_continuous(
+    labels = scales::label_number(suffix = "%")
+  ) +
+  labs(
+    title = "Distribution of Case Fatality Ratios",
+    subtitle = "Comparison across WHO regions",
+    x = "WHO Region",
+    y = "Case Fatality Ratio"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "none")
 
+print(regional_cfr_boxplot)
+
+regional_test <- kruskal.test(
+  cfr ~ who_region,
+  data = regional_stat_data
+)
+
+print(regional_test)
+
+
+if (regional_test$p.value < 0.05) {
+  
+  pairwise_results <- pairwise.wilcox.test(
+    regional_stat_data$cfr,
+    regional_stat_data$who_region,
+    p.adjust.method = "holm",
+    exact = FALSE
+  )
+  
+  print(pairwise_results)
+}
+
+
+regional_filtered <- regional_stat_data %>%
+  filter(confirmed >= 1000)
+
+regional_sensitivity_test <- kruskal.test(
+  cfr ~ who_region,
+  data = regional_filtered
+)
+
+print(regional_sensitivity_test)
+
+
+write_csv(
+  regional_stat_summary,
+  "results/regional_stat_summary.csv"
+)
+
+ggsave(
+  "visualizations/regional_cfr_boxplot.png",
+  plot = regional_cfr_boxplot,
+  width = 10,
+  height = 6,
+  dpi = 300
+)
+
+print(regional_test)
+
+print(regional_sensitivity_test)
+print(pairwise_results)
