@@ -328,6 +328,4 @@ The application reads the processed dataset and saved project outputs. Missing o
 ### Author
 
 **Heba Ayman Ramadan Musleh**  
-Academic data science project and portfolio work.
-
-The repository's licensing and the original dataset's redistribution permissions have not yet been confirmed. Verify them before publishing the raw dataset or assigning a repository license.
+MSc in Data Science & AI
