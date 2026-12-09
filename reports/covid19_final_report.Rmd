@@ -1,0 +1,756 @@
+---
+title: "COVID-19 Data Science Project"
+subtitle: "Country-level analytics, statistical modelling and unsupervised learning"
+author: "Heba Ayman Ramadan Musleh "
+date: "`r format(Sys.Date(), '%d %B %Y')`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    toc_depth: 3
+    number_sections: true
+    theme: flatly
+    highlight: tango
+    code_folding: hide
+    self_contained: true
+    fig_caption: true
+params:
+  project_root: ""
+  dataset_source: "[Enter the original dataset source and URL]"
+  snapshot_date: "[Enter the verified snapshot date]"
+  show_analysis_code: true
+  include_source_code: true
+---
+
+```{r setup, include=FALSE}
+# This report is designed to live in reports/ inside the project.
+# It also supports knitting from the project root.
+knitr::opts_chunk$set(echo = params$show_analysis_code, message = FALSE,
+  warning = FALSE, fig.width = 9, fig.height = 5, dpi = 120,
+  fig.align = "center", out.width = "95%", error = FALSE)
+required_packages <- c("dplyr", "tidyr", "ggplot2", "cluster", "knitr")
+missing_packages <- required_packages[!vapply(required_packages,
+  requireNamespace, logical(1), quietly = TRUE)]
+if (length(missing_packages)) stop("Missing packages: ", paste(missing_packages, collapse = ", "))
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+
+candidates <- c(if (nzchar(params$project_root)) params$project_root,
+                getwd(), file.path(getwd(), ".."))
+relative_inputs <- file.path("data", "processed", c("covid_features.rds", "covid_features.csv"))
+valid_root <- vapply(candidates, function(p) any(file.exists(file.path(p, relative_inputs))), logical(1))
+if (!any(valid_root)) stop("Processed dataset not found. Put this file in reports/ inside the project, or set params$project_root.")
+root <- normalizePath(candidates[which(valid_root)[1]], winslash = "/", mustWork = TRUE)
+knitr::opts_knit$set(root.dir = root)
+input_paths <- file.path(root, relative_inputs)
+if (file.exists(input_paths[1])) {
+  covid <- as.data.frame(readRDS(input_paths[1]))
+  input_name <- relative_inputs[1]
+} else {
+  covid <- read.csv(input_paths[2], stringsAsFactors = FALSE, check.names = FALSE)
+  input_name <- relative_inputs[2]
+}
+required <- c("country", "who_region", "confirmed", "deaths", "recovered", "active",
+  "new_cases", "new_deaths", "new_recovered", "deaths_per_100_cases",
+  "recovered_per_100_cases", "deaths_per_100_recovered", "confirmed_last_week",
+  "weekly_change", "weekly_growth_pct", "zero_recovered_flag", "negative_growth_flag",
+  "active_case_pct", "new_cases_share_pct", "global_confirmed_share_pct")
+stopifnot(all(required %in% names(covid)), nrow(covid) > 0L,
+          !anyNA(covid$country), !anyNA(covid$who_region), !anyDuplicated(covid$country),
+          all(nzchar(trimws(as.character(covid$country)))),
+          all(nzchar(trimws(as.character(covid$who_region)))))
+core <- c("confirmed", "deaths", "recovered", "active", "new_cases", "new_deaths",
+          "new_recovered", "confirmed_last_week", "weekly_change")
+stopifnot(all(vapply(covid[core], function(x) is.numeric(x) && all(is.finite(x)), logical(1))),
+          all(covid$confirmed > 0), all(covid$confirmed_last_week > 0),
+          all(as.matrix(covid[c("deaths", "recovered", "active")]) >= 0),
+          all(covid$confirmed == covid$deaths + covid$recovered + covid$active))
+covid$country <- as.character(covid$country)
+covid$who_region <- factor(covid$who_region)
+# Keep recorded indicators for audit; calculate analytical rates at full precision.
+covid <- covid %>% mutate(cfr = deaths / confirmed * 100,
+  recovery_rate = recovered / confirmed * 100,
+  active_rate = active / confirmed * 100,
+  growth_rate = (confirmed - confirmed_last_week) / confirmed_last_week * 100,
+  calculated_change = confirmed - confirmed_last_week)
+fmt <- function(x, digits = 0) formatC(x, format = "f", digits = digits, big.mark = ",")
+pct <- function(x, digits = 2) paste0(fmt(x, digits), "%")
+pval <- function(x) format.pval(x, digits = 4, eps = 2.2e-16)
+tab <- function(x, caption = NULL, digits = 3) knitr::kable(x, caption = caption, digits = digits, row.names = FALSE)
+read_result <- function(name) {
+  f <- file.path(root, "results", name)
+  if (!file.exists(f)) return(NULL)
+  tryCatch(read.csv(f, stringsAsFactors = FALSE, check.names = FALSE), error = function(e) NULL)
+}
+num_axis <- function(x) format(x, big.mark = ",", scientific = FALSE, trim = TRUE)
+pct_axis <- function(x) paste0(x, "%")
+col <- c(confirmed = "#3979B8", deaths = "#B22222", recovered = "#2E8658", active = "#D97706", growth = "#552087")
+theme_set(theme_minimal(base_size = 12) + theme(plot.title.position = "plot",
+  plot.title = element_text(face = "bold"), panel.grid.minor = element_blank()))
+bar_rank <- function(data, metric, title, ylab, color, percent = FALSE, subtitle = NULL) {
+  ggplot(data, aes(x = reorder(country, .data[[metric]]), y = .data[[metric]])) +
+    geom_col(fill = color) + coord_flip() +
+    scale_y_continuous(labels = if (percent) pct_axis else num_axis) +
+    labs(title = title, subtitle = subtitle, x = NULL, y = ylab)
+}
+minimum_cases <- 1000L
+alpha <- 0.05
+```
+
+<style>
+body { color: #233448; line-height: 1.65; }
+h1,h2,h3 { color: #173449; }
+h1.title { font-size: 2.45em; font-weight: 700; }
+h2 { margin-top: 1.6em; border-bottom: 1px solid #dfe7ed; padding-bottom: .35em; }
+.table { font-size: .92em; }
+.table th { background: #edf3f7; }
+pre { border-color: #e0e7ed; background: #f7f9fb; }
+caption { color: #526579; }
+.report-note { border-left: 3px solid #567d99; padding: 10px 15px; background: #f5f8fa; margin: 15px 0; }
+</style>
+
+# Executive summary
+
+This project investigates the reported distribution and outcomes of COVID-19 across countries and WHO regions using a historical, cross-sectional dataset. The workflow covers data understanding, quality assessment, cleaning, transformation, feature engineering, exploratory data analysis (EDA), statistical inference, regression modelling and unsupervised country clustering. An interactive R Shiny dashboard has also been prepared to communicate the results.
+
+```{r executive-data, include=FALSE}
+global <- covid %>% summarise(countries = n_distinct(country), regions = n_distinct(who_region),
+  confirmed = sum(confirmed), deaths = sum(deaths), recovered = sum(recovered), active = sum(active),
+  new_cases = sum(new_cases), new_deaths = sum(new_deaths), new_recovered = sum(new_recovered),
+  last_week = sum(confirmed_last_week)) %>%
+  mutate(cfr = deaths / confirmed * 100, recovery_rate = recovered / confirmed * 100,
+    active_rate = active / confirmed * 100, weekly_change = confirmed - last_week,
+    growth_rate = weekly_change / last_week * 100)
+pearson_test <- cor.test(covid$confirmed, covid$deaths, method = "pearson")
+spearman_test <- cor.test(covid$confirmed, covid$deaths, method = "spearman", exact = FALSE)
+```
+
+The processed dataset contains **`r global$countries` countries and regions**, grouped into **`r global$regions` WHO regions**, with `r fmt(global$confirmed)` confirmed cases and `r fmt(global$deaths)` reported deaths. The overall reported case fatality ratio is `r pct(global$cfr)` and the recovery percentage is `r pct(global$recovery_rate)`. Confirmed cases and deaths exhibit a strong positive association (Pearson r = `r fmt(unname(pearson_test$estimate), 4)`; Spearman rho = `r fmt(unname(spearman_test$estimate), 4)`). The regression comparison evaluates held-out countries on the original death-count scale. K-means clustering identifies descriptive profiles rather than clinical risk categories.
+
+<div class="report-note">
+**Scope and completion status.** All statistics refer to the supplied historical data, not current COVID-19 surveillance. The final clustering sensitivity and stability outputs, and live testing of the Shiny application, remain pending until the required libraries and results are available. The dataset source, snapshot date and student details must be completed before submission. If validated sensitivity and stability files are later added, their summaries will appear automatically in the corresponding section; this status note should then be updated.
+</div>
+
+# Introduction and research objectives
+
+The distribution of reported COVID-19 cases and outcomes differs substantially across countries. Comparing raw totals alone can obscure differences in case outcomes and weekly growth. This project therefore combines absolute counts, relative indicators, visual exploration and statistical models to describe the patterns in the available data.
+
+The main objectives are to:
+
+1. Identify countries and WHO regions with the highest reported confirmed cases.
+2. Describe the distribution of confirmed cases and identify statistical outliers.
+3. Compare reported deaths, case fatality ratios, recovery percentages and active case percentages.
+4. Identify countries and regions with the highest absolute and relative weekly growth.
+5. Investigate the relationship between confirmed cases and reported deaths, including regression diagnostics and cross-validation.
+6. Test whether country-level case fatality distributions differ across WHO regions.
+7. Identify groups of countries with similar reported COVID-19 characteristics using K-means and visualize them using PCA.
+
+# Dataset and methodology
+
+**Dataset source:** `r params$dataset_source`  
+**Historical snapshot date:** `r params$snapshot_date`  
+**Analytical input:** `r input_name`
+
+Each original observation represents one country or territory, and the original dataset contains 15 columns, as observed in the initial data inspection. The dataset is cross-sectional, with additional previous-week confirmed counts and reported new counts. It does not contain a complete time series, population denominators, testing coverage or patient-level information.
+
+The analysis is implemented in R. The project separates raw data, processed data, analysis scripts, results, figures, the dashboard and this report. The main analytical calculations below are reproduced directly from the processed dataset when this document is knitted. The source-code appendix lists the available project scripts without executing them or modifying the project files.
+
+## Data dictionary
+
+```{r dictionary}
+dictionary <- data.frame(
+  Variable = required,
+  Meaning = c("Country or territory", "WHO geographical region", "Cumulative confirmed cases",
+    "Cumulative reported deaths", "Cumulative reported recoveries", "Reported active cases",
+    "Reported new cases", "Reported new deaths", "Reported new recoveries",
+    "Reported deaths per 100 confirmed cases", "Reported recoveries per 100 confirmed cases",
+    "Deaths per 100 recoveries; NA when recovery count is zero", "Cumulative cases one week earlier",
+    "Recorded change in confirmed cases over one week", "Recorded weekly percentage change",
+    "Zero recorded recoveries", "Negative recorded weekly change", "Active cases / confirmed x 100",
+    "New cases / confirmed x 100", "Country share of all recorded confirmed cases"),
+  stringsAsFactors = FALSE)
+tab(dictionary, "Processed dataset variables (20 columns).")
+```
+
+# Data preparation and quality assessment
+
+## Data import and understanding
+
+The original Excel data were imported into R and inspected with `head()`, `glimpse()`, `summary()` and region counts. The initial data inspection identified 187 observations and 15 variables, including a death-to-recovery ratio stored as character data. The original missing-value and duplicate-country checks reported no missing values and no duplicate country names. The steps are documented in the project scripts.
+
+## Cleaning decisions and validation
+
+The raw input was preserved. The death-to-recovery ratio was converted to a numerical indicator and recalculated. When the denominator was zero, the ratio was recorded as `NA`, including the mathematically undefined 0/0 case. Zero reported recoveries were retained and flagged rather than imputed or deleted. Negative weekly growth was retained as a data anomaly when the arithmetic was consistent; a correction in reported cumulative counts is a possible explanation, not a verified cause.
+
+```{r quality-audit}
+count_mismatch <- function(a, b, tol = 0.01) sum(is.na(a) | is.na(b) | abs(a - b) > tol)
+expected_ratio <- ifelse(covid$recovered > 0, covid$deaths / covid$recovered * 100, NA_real_)
+ratio_mismatch <- sum(xor(is.na(expected_ratio), is.na(covid$deaths_per_100_recovered))) +
+  sum(abs(expected_ratio - covid$deaths_per_100_recovered) > 1e-8, na.rm = TRUE)
+other <- setdiff(required, "deaths_per_100_recovered")
+quality_audit <- tibble(Check = c("Observations", "Processed variables", "Duplicate country names",
+  "Missing values outside undefined ratio", "Undefined death-to-recovery ratios", "Infinite ratios",
+  "Inconsistent case totals", "Zero reported recoveries", "Negative weekly changes",
+  "Recorded CFR mismatches (>0.01 percentage point)", "Recorded recovery mismatches (>0.01 point)",
+  "Recorded weekly-change mismatches", "Recorded weekly-growth mismatches (>0.01 point)",
+  "Recalculated death-to-recovery ratio mismatches", "Flag mismatches",
+  "Engineered feature mismatches (tolerance 1e-8)"),
+  Value = c(nrow(covid), length(required), sum(duplicated(covid$country)), sum(is.na(covid[other])),
+    sum(is.na(covid$deaths_per_100_recovered)), sum(is.infinite(covid$deaths_per_100_recovered)),
+    sum(covid$confirmed != covid$deaths + covid$recovered + covid$active), sum(covid$recovered == 0),
+    sum(covid$calculated_change < 0), count_mismatch(covid$deaths_per_100_cases, covid$cfr),
+    count_mismatch(covid$recovered_per_100_cases, covid$recovery_rate),
+    count_mismatch(covid$weekly_change, covid$calculated_change, 0),
+    count_mismatch(covid$weekly_growth_pct, covid$growth_rate), ratio_mismatch,
+    sum(is.na(covid$zero_recovered_flag) | covid$zero_recovered_flag != (covid$recovered == 0)) +
+      sum(is.na(covid$negative_growth_flag) | covid$negative_growth_flag != (covid$calculated_change < 0)),
+    count_mismatch(covid$active_case_pct, covid$active_rate, 1e-8) +
+      count_mismatch(covid$new_cases_share_pct, covid$new_cases / covid$confirmed * 100, 1e-8) +
+      count_mismatch(covid$global_confirmed_share_pct, covid$confirmed / sum(covid$confirmed) * 100, 1e-8)))
+tab(quality_audit, "Validation of the processed dataset and recorded indicators.")
+```
+
+The mismatch checks are audits, not automatic replacements of source values. Any non-zero unexpected mismatch must be investigated before submission. The analysis uses rates recomputed from the original counts rather than relying on rounded percentages.
+
+```{r flagged-records}
+flagged <- covid %>% filter(recovered == 0 | calculated_change < 0) %>%
+  select(country, confirmed, recovered, deaths, confirmed_last_week, calculated_change, growth_rate)
+tab(flagged, "Records with zero reported recoveries or negative weekly growth.", 2)
+```
+
+## Data transformation and tidy data
+
+Column names were standardized to snake_case, WHO region was treated as a categorical factor, and country identifiers were kept as character values. The country-level data are tidy: one observation per row, one variable per column and one value per cell. For visual comparisons, selected indicator columns can be gathered into long format. Composite indicator names can also be separated into their meaningful parts without incorrectly splitting country names.
+
+```{r tidy-example}
+# Gather rate variables into rows, then split the composite variable names.
+tidy_example <- covid %>%
+  select(country, deaths_per_100_cases, recovered_per_100_cases) %>%
+  pivot_longer(cols = -country, names_to = "indicator", values_to = "percentage") %>%
+  separate(indicator, into = c("outcome", "denominator"), sep = "_per_100_")
+tab(head(tidy_example, 8), "Illustration of pivot_longer() and separate().", 2)
+```
+
+## Feature engineering
+
+Three new indicators were created: active case percentage, new cases as a share of confirmed cases, and the country's share of all confirmed cases. Two logical flags were retained from cleaning. The features support comparisons without changing the original counts. For example,
+
+$$\text{Active percentage}=\frac{\text{Active cases}}{\text{Confirmed cases}}\times100.$$
+
+$$\text{Global case share}_i=\frac{\text{Confirmed}_i}{\sum_j\text{Confirmed}_j}\times100.$$
+
+```{r engineered-summary}
+feature_summary <- covid %>% summarise(across(c(active_case_pct, new_cases_share_pct, global_confirmed_share_pct),
+  list(min = min, median = median, mean = mean, max = max))) %>%
+  pivot_longer(everything(), names_to = "measure", values_to = "value")
+tab(feature_summary, "Summary statistics of engineered features.", 4)
+```
+
+# Exploratory data analysis
+
+## Global overview
+
+```{r global-summary}
+status <- tibble(Status = c("Recovered", "Active", "Deaths"),
+  Count = c(global$recovered, global$active, global$deaths),
+  Percentage = c(global$recovery_rate, global$active_rate, global$cfr))
+tab(data.frame(Indicator = c("Countries / territories", "WHO regions", "Confirmed cases", "Reported deaths",
+  "Recovered cases", "Active cases", "New cases", "New deaths", "New recoveries"),
+  Value = fmt(c(global$countries, global$regions, global$confirmed, global$deaths,
+    global$recovered, global$active, global$new_cases, global$new_deaths, global$new_recovered))),
+  "Global totals in the historical dataset.")
+tab(status, "Reported case status as a share of confirmed cases.", 2)
+```
+
+The overall recovery percentage is a ratio of sums; it differs from the unweighted mean of country recovery percentages. The same distinction applies to other regional and global indicators.
+
+## Confirmed cases and concentration
+
+```{r top-confirmed, fig.cap="Ten countries with the largest reported confirmed case totals."}
+top_confirmed <- covid %>% arrange(desc(confirmed)) %>% slice_head(n = 10) %>%
+  transmute(country, who_region, confirmed, global_share = confirmed / global$confirmed * 100)
+tab(top_confirmed, "Confirmed cases and contribution to the dataset total.", 2)
+bar_rank(top_confirmed, "confirmed", "Top 10 Countries by Confirmed Cases", "Confirmed cases", col["confirmed"])
+```
+
+The ten countries account for `r pct(sum(top_confirmed$global_share))` of the total reported cases. `r top_confirmed$country[1]` alone accounts for `r pct(top_confirmed$global_share[1])`. These absolute counts are influenced by population size and reporting coverage and do not measure incidence per capita.
+
+## Distribution and outliers
+
+```{r distribution, fig.show='hold', fig.cap=c("Confirmed case distribution on the original scale.", "The same distribution on a logarithmic x-axis.")}
+q1 <- unname(quantile(covid$confirmed, .25))
+q3 <- unname(quantile(covid$confirmed, .75))
+iqr <- IQR(covid$confirmed)
+lo <- q1 - 1.5 * iqr
+hi <- q3 + 1.5 * iqr
+outliers <- covid %>% filter(confirmed < lo | confirmed > hi) %>% arrange(desc(confirmed))
+tab(data.frame(Minimum = min(covid$confirmed), Q1 = q1, Median = median(covid$confirmed),
+  Mean = mean(covid$confirmed), Q3 = q3, Maximum = max(covid$confirmed), SD = sd(covid$confirmed), IQR = iqr),
+  "Descriptive statistics for confirmed cases.", 2)
+p <- ggplot(covid, aes(confirmed)) + geom_histogram(bins = 30, fill = col["confirmed"], color = "white") +
+  labs(x = "Confirmed cases", y = "Number of countries")
+print(p + scale_x_continuous(labels = num_axis) + labs(title = "Distribution of Confirmed Cases"))
+print(p + scale_x_log10(labels = num_axis) + labs(title = "Distribution of Confirmed Cases", subtitle = "Logarithmic scale"))
+```
+
+The distribution is strongly right-skewed. The IQR rule gives a lower fence of `r fmt(lo, 2)` and an upper fence of `r fmt(hi, 2)`. It identifies `r nrow(outliers)` countries (`r pct(nrow(outliers)/nrow(covid)*100)`) representing `r pct(sum(outliers$confirmed)/global$confirmed*100)` of all reported cases. These observations were retained: a statistical outlier is not necessarily a data error.
+
+## Mortality analysis
+
+The reported case fatality ratio (CFR) is deaths divided by confirmed cases, multiplied by 100. It is not a population mortality rate or an infection fatality ratio.
+
+```{r mortality, fig.show='hold', fig.cap=c("Top countries by death counts.", "Top CFR values among countries with at least 1,000 confirmed cases.")}
+top_deaths <- covid %>% arrange(desc(deaths)) %>% slice_head(n = 10)
+top_cfr_all <- covid %>% arrange(desc(cfr)) %>% slice_head(n = 10)
+top_cfr <- covid %>% filter(confirmed >= minimum_cases) %>% arrange(desc(cfr)) %>% slice_head(n = 10)
+tab(top_cfr %>% select(country, confirmed, deaths, cfr), "Largest reported CFRs after applying the exploratory threshold.", 2)
+print(bar_rank(top_deaths, "deaths", "Top 10 Countries by Reported Deaths", "Deaths", col["deaths"]))
+print(bar_rank(top_cfr, "cfr", "Top 10 Countries by Case Fatality Ratio", "CFR (%)", col["active"], TRUE,
+  "At least 1,000 confirmed cases"))
+```
+
+`r top_deaths$country[1]` has the highest absolute death count, whereas `r top_cfr$country[1]` has the highest CFR among countries with at least `r fmt(minimum_cases)` reported cases. The ten highest death-count countries represent `r pct(sum(top_deaths$deaths)/global$deaths*100)` of reported deaths. The minimum-count threshold is an exploratory sensitivity choice, not a medical standard; `r length(intersect(top_cfr_all$country, top_cfr$country))` of the original top ten countries remain in the filtered ranking.
+
+## Recovery and active case analysis
+
+```{r recovery-active, fig.show='hold', fig.cap=c("Top reported recovery percentages.", "Country-level recovery percentage distribution.", "Top active case counts.", "Country-level active case percentage distribution.")}
+top_recovery <- covid %>% filter(confirmed >= minimum_cases) %>% arrange(desc(recovery_rate)) %>% slice_head(n = 10)
+low_recovery <- covid %>% filter(confirmed >= minimum_cases) %>% arrange(recovery_rate) %>% slice_head(n = 10)
+top_active <- covid %>% arrange(desc(active)) %>% slice_head(n = 10)
+top_active_pct <- covid %>% filter(confirmed >= minimum_cases) %>% arrange(desc(active_rate)) %>% slice_head(n = 10)
+top_active_sensitivity <- covid %>% filter(confirmed >= minimum_cases, recovered > 0) %>%
+  arrange(desc(active_rate)) %>% slice_head(n = 10)
+tab(data.frame(Indicator = c("Recovery (%)", "Active (%)"),
+  Mean = c(mean(covid$recovery_rate), mean(covid$active_rate)),
+  Median = c(median(covid$recovery_rate), median(covid$active_rate)),
+  SD = c(sd(covid$recovery_rate), sd(covid$active_rate)),
+  Min = c(min(covid$recovery_rate), min(covid$active_rate)),
+  Max = c(max(covid$recovery_rate), max(covid$active_rate))), "Distribution of country-level percentages.", 2)
+print(bar_rank(top_recovery, "recovery_rate", "Top 10 Countries by Recovery Percentage", "Recovery (%)", col["recovered"], TRUE))
+print(ggplot(covid, aes(recovery_rate)) + geom_histogram(binwidth = 5, boundary = 0, fill = col["recovered"], color = "white") +
+  scale_x_continuous(labels = pct_axis) + labs(title = "Recovery Percentage Distribution", x = "Recovery", y = "Countries"))
+print(bar_rank(top_active, "active", "Top 10 Countries by Active Cases", "Active cases", col["active"]))
+print(ggplot(covid, aes(active_rate)) + geom_histogram(binwidth = 5, boundary = 0, fill = col["active"], color = "white") +
+  scale_x_continuous(labels = pct_axis) + labs(title = "Active Case Percentage Distribution", x = "Active cases", y = "Countries"))
+```
+
+`r top_recovery$country[1]` has the highest recorded recovery percentage within the filtered comparison, while `r top_active$country[1]` has the highest active case count. Recovery percentages tend toward the higher end of the range, whereas active percentages tend toward the lower end. Zero reported recoveries do not establish that no patients actually recovered.
+
+```{r active-sensitivity, fig.cap="Highest active percentages, with zero-recovery records identified."}
+tab(low_recovery %>% select(country, confirmed, recovered, recovery_rate), "Ten lowest recovery percentages (at least 1,000 cases).", 2)
+tab(data.frame(Rank = seq_len(nrow(top_active_sensitivity)),
+  Before = top_active_pct$country[seq_len(nrow(top_active_sensitivity))],
+  After = top_active_sensitivity$country), "Active percentage ranking before and after excluding zero-recovery records.")
+ggplot(top_active_pct, aes(reorder(country, active_rate), active_rate, fill = recovered == 0)) +
+  geom_col() + coord_flip() + scale_y_continuous(labels = pct_axis) +
+  scale_fill_manual(values = c("FALSE" = unname(col["active"]), "TRUE" = unname(col["deaths"])),
+    breaks = c(FALSE, TRUE), labels = c("Recorded recoveries", "Zero recorded recoveries")) +
+  labs(title = "Highest Active Case Percentages", x = NULL, y = "Active (%)", fill = "Recovery reporting") +
+  theme(legend.position = "bottom")
+```
+
+`r sum(top_active_pct$recovered == 0)` of the countries in the top active-percentage list have zero recorded recoveries. Because confirmed cases equal deaths plus recoveries plus active cases in this dataset, incomplete recovery reporting may inflate recorded active cases. Excluding these flagged observations changes the ranking but does not repair possible reporting differences.
+
+## WHO regional analysis
+
+```{r regional, fig.show='hold', fig.cap=c("Confirmed cases by WHO region.", "Composition of reported case outcomes by region.", "Reported case fatality ratio by region.")}
+region_summary <- covid %>% group_by(who_region) %>% summarise(countries = n(),
+  confirmed = sum(confirmed), deaths = sum(deaths), recovered = sum(recovered), active = sum(active),
+  .groups = "drop") %>% mutate(cfr = deaths/confirmed*100, recovery_rate = recovered/confirmed*100,
+    active_rate = active/confirmed*100, global_share = confirmed/sum(confirmed)*100) %>% arrange(desc(confirmed))
+tab(region_summary %>% select(who_region, countries, confirmed, cfr, recovery_rate, active_rate, global_share),
+  "Regional aggregate rates and contribution to confirmed cases.", 2)
+print(ggplot(region_summary, aes(reorder(who_region, confirmed), confirmed)) + geom_col(fill = col["confirmed"]) +
+  coord_flip() + scale_y_continuous(labels = num_axis) + labs(title = "Confirmed Cases by WHO Region", x = NULL, y = "Cases"))
+regional_status <- region_summary %>% select(who_region, cfr, recovery_rate, active_rate) %>%
+  pivot_longer(-who_region, names_to = "status", values_to = "percentage")
+print(ggplot(regional_status, aes(who_region, percentage, fill = status)) + geom_col() + coord_flip() +
+  scale_y_continuous(labels = pct_axis) + scale_fill_manual(values = c(cfr = unname(col["deaths"]), recovery_rate = unname(col["recovered"]), active_rate = unname(col["active"])),
+    breaks = c("cfr", "recovery_rate", "active_rate"), labels = c("Deaths", "Recovered", "Active")) +
+  labs(title = "Regional Case Status", x = NULL, y = "Percentage", fill = "Status") + theme(legend.position = "bottom"))
+print(ggplot(region_summary, aes(reorder(who_region, cfr), cfr)) + geom_col(fill = col["deaths"]) + coord_flip() +
+  scale_y_continuous(labels = pct_axis) + labs(title = "CFR by WHO Region", x = NULL, y = "CFR (%)"))
+```
+
+`r as.character(region_summary$who_region[1])` accounts for the largest share of confirmed cases (`r pct(region_summary$global_share[1])`). `r as.character(region_summary$who_region[which.max(region_summary$cfr)])` has the largest aggregate CFR, and `r as.character(region_summary$who_region[which.max(region_summary$recovery_rate)])` has the highest aggregate recovery percentage. The ratios are calculated from regional totals, not averages of country ratios.
+
+## Weekly growth
+
+```{r growth, fig.show='hold', fig.cap=c("Largest absolute weekly increases.", "Highest relative growth with at least 1,000 previous-week cases.", "Regional weekly growth percentages.")}
+top_change <- covid %>% arrange(desc(calculated_change)) %>% slice_head(n = 10)
+top_growth_all <- covid %>% arrange(desc(growth_rate)) %>% slice_head(n = 10)
+top_growth <- covid %>% filter(confirmed_last_week >= minimum_cases) %>% arrange(desc(growth_rate)) %>% slice_head(n = 10)
+regional_growth <- covid %>% group_by(who_region) %>% summarise(previous = sum(confirmed_last_week),
+  current = sum(confirmed), .groups = "drop") %>% mutate(change = current - previous, growth = change/previous*100) %>% arrange(desc(growth))
+tab(regional_growth, "Regional net weekly change and relative growth.", 2)
+print(bar_rank(top_change, "calculated_change", "Largest Weekly Case Increases", "Net increase", col["confirmed"]))
+print(bar_rank(top_growth, "growth_rate", "Highest Weekly Growth Percentages", "Weekly growth (%)", col["growth"], TRUE))
+print(ggplot(regional_growth, aes(reorder(who_region, growth), growth)) + geom_col(fill = col["growth"]) + coord_flip() +
+  scale_y_continuous(labels = pct_axis) + labs(title = "Weekly Growth by WHO Region", x = NULL, y = "Growth (%)"))
+```
+
+The overall cumulative case count increased by `r fmt(global$weekly_change)` (`r pct(global$growth_rate)`) relative to the previous week. `r top_change$country[1]` had the largest absolute increase, while `r top_growth$country[1]` had the highest relative increase within the thresholded comparison. The unfiltered and filtered relative growth lists share `r length(intersect(top_growth_all$country, top_growth$country))` countries, illustrating sensitivity to small initial counts. This comparison uses two points one week apart and does not establish a sustained trend or permit time-series forecasting.
+
+# Correlation and statistical inference
+
+## Pearson and Spearman correlation
+
+```{r correlation, fig.cap="Pearson and Spearman correlation matrices for selected count variables."}
+cor_data <- covid %>% select(confirmed, deaths, recovered, active, new_cases, new_deaths, new_recovered, weekly_change)
+pearson_matrix <- cor(cor_data, method = "pearson")
+spearman_matrix <- cor(cor_data, method = "spearman")
+long_matrix <- function(m, method) {
+  d <- as.data.frame(as.table(m), stringsAsFactors = FALSE)
+  names(d) <- c("variable_1", "variable_2", "correlation")
+  d$method <- method
+  d
+}
+cor_long <- bind_rows(long_matrix(pearson_matrix, "Pearson"), long_matrix(spearman_matrix, "Spearman"))
+ggplot(cor_long, aes(variable_1, variable_2, fill = correlation)) + geom_tile(color = "white") +
+  geom_text(aes(label = sprintf("%.2f", correlation)), size = 3) + facet_wrap(~method) + coord_fixed() +
+  scale_fill_gradient2(low = "firebrick", mid = "white", high = "steelblue", midpoint = 0,
+    limits = c(-1, 1), guide = "none") + labs(title = "Correlation Matrices", x = NULL, y = NULL) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+```
+
+```{r hypothesis-tests}
+without_us <- covid %>% filter(country != "US")
+hypothesis <- tibble(Method = c("Pearson", "Spearman"),
+  Correlation = c(unname(pearson_test$estimate), unname(spearman_test$estimate)),
+  P_value = c(pval(pearson_test$p.value), pval(spearman_test$p.value)),
+  Without_US = c(cor(without_us$confirmed, without_us$deaths), cor(without_us$confirmed, without_us$deaths, method = "spearman")),
+  Decision = ifelse(c(pearson_test$p.value, spearman_test$p.value) < alpha, "Reject H0", "Fail to reject H0"))
+tab(hypothesis, "Tests of zero correlation and sensitivity to exclusion of the US.", 4)
+```
+
+The null hypothesis for each test is zero population association of the specified type; the alternative is a non-zero association. Both tests provide evidence of positive association at the 0.05 significance level. The Pearson confidence interval is [`r fmt(pearson_test$conf.int[1], 4)`, `r fmt(pearson_test$conf.int[2], 4)`]. Removing the US has a greater effect on Pearson than on Spearman. These results are conditional on the assumptions of the tests, including independence; countries may not constitute an independent random sample.
+
+```{r rate-correlations}
+rates <- covid %>% select(cfr, recovery_rate, active_rate, growth_rate)
+tab(data.frame(Variable = names(rates), round(cor(rates, method = "spearman"), 3), check.names = FALSE),
+    "Spearman correlations among relative indicators.", 3)
+```
+
+Correlation does not establish causation. Some relationships arise partly from mathematical dependence: confirmed cases equal deaths plus recovered and active cases, and the corresponding three status percentages sum to 100. Counts also reflect country size and differences in testing and reporting.
+
+# Regression modelling and evaluation
+
+## Linear and log-transformed models
+
+Two models describe the relationship between confirmed case counts and reported deaths: ordinary least squares on the original scale, and ordinary least squares on log10(count + 1). The addition of one permits the logarithm of zero recorded deaths.
+
+```{r regression, fig.show='hold', fig.cap=c("Linear relationship on the original count scale.", "Linear relationship on the log-transformed scale.")}
+covid_log <- covid %>% mutate(log_confirmed = log10(confirmed + 1), log_deaths = log10(deaths + 1))
+linear_model <- lm(deaths ~ confirmed, data = covid_log)
+log_model <- lm(log_deaths ~ log_confirmed, data = covid_log)
+fit_table <- tibble(Model = c("Linear", "Log-transformed"), Intercept = c(coef(linear_model)[1], coef(log_model)[1]),
+  Slope = c(coef(linear_model)[2], coef(log_model)[2]), R_squared = c(summary(linear_model)$r.squared, summary(log_model)$r.squared),
+  Adjusted_R_squared = c(summary(linear_model)$adj.r.squared, summary(log_model)$adj.r.squared),
+  Residual_SE = c(summary(linear_model)$sigma, summary(log_model)$sigma))
+tab(fit_table, "In-sample model summaries; response scales differ.", 5)
+print(ggplot(covid_log, aes(confirmed, deaths)) + geom_point(color = "steelblue", alpha = .7) +
+  geom_smooth(method = "lm", formula = y ~ x, se = FALSE, color = "firebrick") +
+  scale_x_continuous(labels = num_axis) + scale_y_continuous(labels = num_axis) + labs(title = "Confirmed Cases vs Deaths"))
+print(ggplot(covid_log, aes(log_confirmed, log_deaths)) + geom_point(color = "steelblue", alpha = .7) +
+  geom_smooth(method = "lm", formula = y ~ x, se = TRUE, color = "firebrick") + labs(title = "Log-transformed Regression"))
+```
+
+The raw-scale fitted model associates an additional 1,000 confirmed cases with approximately `r fmt(coef(linear_model)[2]*1000, 2)` additional reported deaths. Its intercept should not be interpreted medically at zero cases. The R-squared values are not directly comparable because the models explain variation on different scales; neither is an accuracy percentage.
+
+## Model diagnostics
+
+```{r diagnostics, fig.height=7, fig.cap="Residuals vs fitted and Q-Q plots: raw-count model (top), log model (bottom)."}
+old_par <- par(mfrow = c(2, 2), mar = c(4,4,3,1))
+plot(linear_model, which = 1); plot(linear_model, which = 2)
+plot(log_model, which = 1); plot(log_model, which = 2)
+par(old_par)
+normality <- tibble(Model = c("Linear", "Log-transformed"),
+  W = c(unname(shapiro.test(residuals(linear_model))$statistic), unname(shapiro.test(residuals(log_model))$statistic)),
+  P_value = c(pval(shapiro.test(residuals(linear_model))$p.value), pval(shapiro.test(residuals(log_model))$p.value)))
+tab(normality, "Shapiro-Wilk diagnostics; interpret together with residual plots.", 4)
+```
+
+The original model exhibits unequal residual spread and pronounced departures from normality. The log-transformed model improves the visual distribution of residuals, but improvement does not imply perfect assumptions or superior predictions on the original count scale. Influential observations and the observational design limit interpretation.
+
+## Ten-fold cross-validation
+
+The models are compared using the same ten folds and held-out predictions for each country. The log predictions are back-transformed directly and with a smearing correction computed from training residuals only. Predictions are bounded below at zero. MAE and RMSE are measured in deaths, allowing a fair comparison of predictive errors. This is cross-sectional validation, not forecasting.
+
+```{r cross-validation}
+set.seed(42)
+k <- 10L
+fold_id <- sample(rep(seq_len(k), length.out = nrow(covid_log)))
+cv_results <- bind_rows(lapply(seq_len(k), function(i) {
+  train <- covid_log[fold_id != i, , drop = FALSE]
+  test <- covid_log[fold_id == i, , drop = FALSE]
+  lm_raw <- lm(deaths ~ confirmed, data = train)
+  lm_log <- lm(log_deaths ~ log_confirmed, data = train)
+  lp <- predict(lm_log, newdata = test)
+  smear <- mean(10^residuals(lm_log))
+  tibble(fold = i, country = test$country, actual_deaths = test$deaths,
+    linear = pmax(0, predict(lm_raw, newdata = test)), log_naive = pmax(0, 10^lp - 1),
+    log_smearing = pmax(0, 10^lp * smear - 1))
+}))
+stopifnot(nrow(cv_results) == nrow(covid_log), !anyDuplicated(cv_results$country),
+  setequal(cv_results$country, covid_log$country), !anyNA(cv_results), n_distinct(cv_results$fold) == k)
+cv_long <- cv_results %>% pivot_longer(c(linear, log_naive, log_smearing), names_to = "model", values_to = "prediction") %>%
+  mutate(error = actual_deaths - prediction)
+metrics <- function(d) d %>% group_by(model) %>% summarise(n = n(), MAE = mean(abs(error)),
+  RMSE = sqrt(mean(error^2)), Mean_error = mean(error), .groups = "drop") %>% arrange(RMSE)
+model_comparison <- metrics(cv_long)
+tab(model_comparison, "Fresh 10-fold cross-validation, with one held-out prediction per country per model.", 2)
+```
+
+```{r cv-plot, fig.cap="MAE and RMSE evaluated on the original death-count scale."}
+model_comparison %>% select(model, MAE, RMSE) %>% pivot_longer(-model, names_to = "metric", values_to = "value") %>%
+  ggplot(aes(model, value, fill = metric)) + geom_col(position = "dodge") +
+  scale_fill_manual(values = c(MAE = "steelblue", RMSE = "darkorange")) + scale_y_continuous(labels = num_axis) +
+  labs(title = "Regression Model Performance", subtitle = "10-fold cross-validation", x = "Model", y = "Prediction error (deaths)", fill = "Metric")
+```
+
+The lowest RMSE is obtained by **`r model_comparison$model[which.min(model_comparison$RMSE)]`**, while the lowest MAE is obtained by **`r model_comparison$model[which.min(model_comparison$MAE)]`**. The preferred model depends on whether large errors or average absolute errors are the priority. Smearing corrects the simple inverse transformation using an estimated multiplicative factor; it does not guarantee unbiased predictions under all conditions. A positive mean error indicates average underestimation.
+
+```{r cv-sensitivity}
+without_us_metrics <- metrics(filter(cv_long, country != "US"))
+tab(without_us_metrics, "Sensitivity: excluding the US from held-out evaluation only, without refitting.", 2)
+saved_cv <- read_result("cross_validation_results.csv")
+if (!is.null(saved_cv) && all(c("country", "fold") %in% names(saved_cv))) {
+  tab(tibble(Saved_rows = nrow(saved_cv), Exact_duplicate_rows = sum(duplicated(saved_cv)),
+    Unique_countries = n_distinct(saved_cv$country)), "Audit of the optional saved cross-validation file.")
+}
+```
+
+A previous saved cross-validation result contained 205 rows instead of 187, including 18 exact duplicate rows. This report does not use those duplicated observations: the fold loop above is executed from scratch and validated. The earlier saved CSV and figures should also be regenerated in the analysis script if they have not already been corrected.
+
+# Regional statistical comparison
+
+Country-level CFRs are compared across WHO regions using the Kruskal-Wallis rank test. The null hypothesis is that the distributions are the same across groups; the alternative is that at least one group differs. As follow-up comparisons, pairwise Wilcoxon rank-sum tests use Holm-adjusted p-values to account for the 15 comparisons.
+
+```{r regional-statistics, fig.cap="Distribution of country-level CFR within each WHO region."}
+regional_stat_data <- covid %>% select(country, who_region, confirmed, cfr)
+regional_stat_summary <- regional_stat_data %>% group_by(who_region) %>% summarise(countries = n(),
+  mean_cfr = mean(cfr), median_cfr = median(cfr), sd_cfr = sd(cfr), iqr_cfr = IQR(cfr), .groups = "drop")
+tab(regional_stat_summary, "Country-level descriptive statistics by region.", 3)
+ggplot(regional_stat_data, aes(who_region, cfr, fill = who_region)) + geom_boxplot(alpha = .7) + coord_flip() +
+  scale_y_continuous(labels = pct_axis) + labs(title = "Distribution of Case Fatality Ratios", x = NULL, y = "CFR (%)") +
+  theme(legend.position = "none")
+```
+
+```{r regional-tests}
+regional_test <- kruskal.test(cfr ~ who_region, data = regional_stat_data)
+regional_filtered <- filter(regional_stat_data, confirmed >= minimum_cases)
+regional_sensitivity_test <- kruskal.test(cfr ~ who_region, data = regional_filtered)
+k_regions <- n_distinct(regional_stat_data$who_region)
+effect_size <- max(0, (unname(regional_test$statistic) - k_regions + 1) / (nrow(regional_stat_data) - k_regions))
+tab(tibble(Analysis = c("All countries", "At least 1,000 cases"),
+  H = c(unname(regional_test$statistic), unname(regional_sensitivity_test$statistic)),
+  df = c(unname(regional_test$parameter), unname(regional_sensitivity_test$parameter)),
+  P_value = c(pval(regional_test$p.value), pval(regional_sensitivity_test$p.value))), "Kruskal-Wallis tests.", 4)
+pairwise_results <- pairwise.wilcox.test(regional_stat_data$cfr, regional_stat_data$who_region,
+  p.adjust.method = "holm", exact = FALSE)
+pairwise_table <- as.data.frame(as.table(pairwise_results$p.value), stringsAsFactors = FALSE) %>%
+  setNames(c("Region_1", "Region_2", "Adjusted_p")) %>% filter(!is.na(Adjusted_p)) %>% arrange(Adjusted_p)
+tab(pairwise_table, "Pairwise Wilcoxon comparisons with Holm-adjusted p-values.", 4)
+```
+
+The overall test produces H = `r fmt(unname(regional_test$statistic), 2)` and p = `r pval(regional_test$p.value)`. The filtered test produces p = `r pval(regional_sensitivity_test$p.value)`. The rank-based effect size (eta-squared based on H) is `r fmt(effect_size, 4)`. It is a descriptive effect-size measure, not a percentage of clinically explained variation. There are `r sum(pairwise_table$Adjusted_p < alpha)` significant pairwise comparisons at the 0.05 level after correction. The tests do not establish reasons for regional differences, and unequal group sizes, reporting practices and non-independence must be considered.
+
+# Machine learning: K-means clustering
+
+## Feature selection and standardization
+
+The clustering objective is to identify descriptive country profiles, not to predict a target variable or assign clinical risk categories. The selected variables are CFR, recovery percentage and weekly growth percentage. Absolute counts were excluded to reduce direct dependence on case burden. Active case percentage was excluded because it is algebraically determined by CFR and recovery percentage. The three features are standardized using z-scores, and K-means uses Euclidean distances.
+
+```{r clustering}
+cluster_data <- covid %>% transmute(country, who_region, cfr, recovery_rate,
+  weekly_growth_pct = growth_rate, zero_recovered_flag = recovered == 0,
+  negative_growth_flag = calculated_change < 0)
+feature_names <- c("cfr", "recovery_rate", "weekly_growth_pct")
+cluster_scaled <- scale(cluster_data[feature_names])
+stopifnot(all(is.finite(cluster_scaled)), nrow(cluster_scaled) >= 8)
+set.seed(42)
+k_values <- 1:8
+kmeans_models <- lapply(k_values, function(k) kmeans(cluster_scaled, centers = k, nstart = 50, iter.max = 100))
+if (any(vapply(kmeans_models, function(m) !is.null(m$ifault) && m$ifault != 0, logical(1)))) {
+  stop("A K-means fit reported a convergence issue; inspect the clustering script before submitting.")
+}
+all_distances <- dist(cluster_scaled)
+elbow_results <- tibble(k = k_values, WCSS = vapply(kmeans_models, function(m) m$tot.withinss, numeric(1)))
+silhouette_results <- tibble(k = 2:8, Score = vapply(kmeans_models[2:8],
+  function(m) mean(cluster::silhouette(m$cluster, all_distances)[, 3]), numeric(1)))
+optimal_k <- 4L
+final_model <- kmeans_models[[optimal_k]]
+```
+
+## Selection of K
+
+```{r k-selection, fig.show='hold', fig.cap=c("Within-cluster sum of squares for K = 1 to 8.", "Mean silhouette score for K = 2 to 8.")}
+tab(left_join(elbow_results, silhouette_results, by = "k"), "Elbow and silhouette evaluation.", 4)
+print(ggplot(elbow_results, aes(k, WCSS)) + geom_line(color = "steelblue") + geom_point(color = "steelblue", size = 3) +
+  scale_x_continuous(breaks = 1:8) + labs(title = "Elbow Method", x = "Number of clusters", y = "WCSS"))
+print(ggplot(silhouette_results, aes(k, Score)) + geom_line(color = "seagreen") + geom_point(color = "seagreen", size = 3) +
+  scale_x_continuous(breaks = 2:8) + labs(title = "Silhouette Analysis", x = "Number of clusters", y = "Average silhouette"))
+```
+
+The original analysis selected K = 4 based on the visible elbow and the largest average silhouette score among the tested solutions. This report retains K = 4 for comparability; the largest score in the current run is at K = `r silhouette_results$k[which.max(silhouette_results$Score)]`. The four-cluster solution allocates `r pct(final_model$betweenss/final_model$totss*100)` of the standardized total sum of squares to between-cluster differences. This is not classification accuracy.
+
+## Country profiles and cluster quality
+
+```{r cluster-profiles}
+# Match saved cluster IDs when the reproduced partition agrees exactly up to relabelling.
+# Otherwise keep the freshly fitted IDs; labels below depend on the actual profiles.
+saved_clusters <- read_result("clustered_countries.csv")
+cluster_ids <- final_model$cluster
+if (!is.null(saved_clusters) && all(c("country", "cluster") %in% names(saved_clusters)) &&
+    !anyDuplicated(saved_clusters$country) && setequal(saved_clusters$country, cluster_data$country)) {
+  old_ids <- saved_clusters$cluster[match(cluster_data$country, saved_clusters$country)]
+  if (!anyNA(old_ids) && n_distinct(old_ids) == optimal_k) {
+    cross <- table(cluster_ids, old_ids)
+    if (all(rowSums(cross > 0) == 1) && all(colSums(cross > 0) == 1)) {
+      cluster_ids <- as.integer(as.character(colnames(cross)[max.col(cross, ties.method = "first")]))[cluster_ids]
+    }
+  }
+}
+# Silhouette uses the fitted memberships before any display-only relabelling.
+clustered <- cluster_data %>% mutate(cluster = factor(cluster_ids),
+  silhouette_width = cluster::silhouette(final_model$cluster, all_distances)[, 3])
+profile <- clustered %>% group_by(cluster) %>% summarise(countries = n(),
+  mean_cfr = mean(cfr), mean_recovery = mean(recovery_rate), mean_growth = mean(weekly_growth_pct),
+  zero_recoveries = sum(zero_recovered_flag), mean_silhouette = mean(silhouette_width),
+  negative_silhouette = sum(silhouette_width < 0), .groups = "drop") %>% mutate(share = countries/sum(countries)*100)
+profile$description <- "Other / lower recovery and elevated growth"
+profile$description[which.max(profile$mean_recovery)] <- "Highest mean reported recovery"
+profile$description[which.max(profile$mean_cfr)] <- "Highest mean reported CFR"
+profile$description[which.max(profile$mean_growth)] <- "Highest mean weekly growth"
+tab(profile %>% select(cluster, countries, share, mean_cfr, mean_recovery, mean_growth, description),
+  "Descriptive profiles of the four clusters.", 2)
+tab(profile %>% select(cluster, countries, zero_recoveries, mean_silhouette, negative_silhouette), "Cluster quality and reporting flags.", 4)
+```
+
+```{r cluster-center-plot, fig.cap="Standardized cluster centers; positive values indicate above-average feature values."}
+center_data <- as.data.frame(cluster_scaled) %>% mutate(cluster = clustered$cluster) %>%
+  group_by(cluster) %>% summarise(across(all_of(feature_names), mean), .groups = "drop") %>%
+  pivot_longer(-cluster, names_to = "feature", values_to = "z_score")
+ggplot(center_data, aes(feature, cluster, fill = z_score)) + geom_tile(color = "white") +
+  geom_text(aes(label = sprintf("%.2f", z_score)), size = 4) +
+  scale_fill_gradient2(low = "steelblue", mid = "white", high = "firebrick", midpoint = 0, guide = "none") +
+  labs(title = "COVID-19 Cluster Profiles", subtitle = "Standardized centers", x = NULL, y = "Cluster")
+```
+
+The largest group includes `r max(profile$countries)` countries. The group with the highest mean weekly growth contains `r profile$countries[which.max(profile$mean_growth)]` countries and should be examined for extreme growth values and small previous-week case counts.
+
+```{r extreme-cluster}
+extreme_cluster <- profile$cluster[which.max(profile$mean_growth)]
+tab(clustered %>% filter(cluster == extreme_cluster) %>%
+  left_join(covid %>% select(country, confirmed_last_week, confirmed), by = "country") %>%
+  select(country, who_region, confirmed_last_week, confirmed, weekly_growth_pct, recovery_rate, cfr) %>%
+  arrange(desc(weekly_growth_pct)), "Members of the highest-growth cluster.", 2)
+```
+
+The overall average silhouette is `r fmt(mean(clustered$silhouette_width), 4)`. There are `r sum(clustered$silhouette_width < 0)` countries with negative silhouette values. Silhouette describes relative cohesion and separation, not a supervised accuracy measure. The small high-growth group may be driven by outliers; stability and sensitivity testing are needed before the partition can be treated as robust.
+
+## Geographical composition
+
+```{r cluster-regions, fig.cap="Regional composition within each cluster, as a percentage of its members."}
+cluster_regions <- clustered %>% count(cluster, who_region) %>% group_by(cluster) %>%
+  mutate(percentage = n/sum(n)*100) %>% ungroup()
+ggplot(cluster_regions, aes(cluster, percentage, fill = who_region)) + geom_col() +
+  scale_y_continuous(labels = pct_axis) + labs(title = "WHO Region Composition by Cluster", x = "Cluster", y = "Countries (%)", fill = "WHO region") +
+  theme(legend.position = "bottom")
+```
+
+WHO region was not an input feature. The composition is therefore a descriptive post-clustering comparison and should not be interpreted as a causal regional effect.
+
+## Principal component analysis
+
+```{r pca, fig.cap="K-means memberships projected onto the first two principal components."}
+pca_model <- prcomp(cluster_scaled, center = FALSE, scale. = FALSE)
+variance <- pca_model$sdev^2/sum(pca_model$sdev^2)*100
+pca_data <- as.data.frame(pca_model$x) %>% mutate(cluster = clustered$cluster, country = clustered$country)
+tab(data.frame(Component = paste0("PC", seq_along(variance)), Variance_pct = variance, Cumulative_pct = cumsum(variance)), "PCA explained variance.", 2)
+tab(data.frame(Feature = rownames(pca_model$rotation), pca_model$rotation, row.names = NULL), "PCA loadings (component signs are arbitrary).", 4)
+ggplot(pca_data, aes(PC1, PC2, color = cluster)) + geom_point(size = 2.5, alpha = .8) +
+  labs(title = "COVID-19 Country Clustering", subtitle = "K-means (K = 4)", color = "Cluster",
+    x = paste0("PC1 (", pct(variance[1]), ")"), y = paste0("PC2 (", pct(variance[2]), ")")) + theme(legend.position = "bottom")
+```
+
+The first two components retain `r pct(sum(variance[1:2]))` of total standardized feature variance. PCA is used for visualization; K-means was trained on all three standardized features. Distances and apparent overlap in the two-dimensional projection do not capture all the original information.
+
+## Sensitivity and stability: completion status
+
+The planned sensitivity analysis refits the model under several scenarios, including exclusion of zero reported recoveries, exclusion of growth above 100%, exclusion of both, and restriction to countries with at least 1,000 previous-week confirmed cases. The planned stability analysis compares the four-cluster partition with repeated 80% subsamples using the Adjusted Rand Index (ARI), a label-invariant measure of agreement.
+
+```{r stability-optional, results='asis', echo=FALSE}
+sensitivity <- read_result("cluster_sensitivity.csv")
+stability <- read_result("cluster_stability.csv")
+sensitivity_ok <- !is.null(sensitivity) && all(c("scenario", "countries", "best_k", "best_silhouette", "silhouette_k4", "ari_k4") %in% names(sensitivity)) &&
+  nrow(sensitivity) == 5 && all(is.finite(sensitivity$best_silhouette)) && all(is.finite(sensitivity$ari_k4))
+stability_ok <- !is.null(stability) && all(c("run", "ari") %in% names(stability)) &&
+  nrow(stability) == 50 && !anyDuplicated(stability$run) && all(is.finite(stability$ari)) && all(abs(stability$ari) <= 1)
+if (sensitivity_ok) {
+  cat("**Saved sensitivity results (check against the current dataset and model before final submission).**\n\n")
+  print(tab(sensitivity, "Sensitivity scenarios from the project analysis script.", 4))
+  cat("\n\n")
+} else cat("**Pending:** validated cluster sensitivity results are not available. No final sensitivity conclusion is reported.\n\n")
+if (stability_ok) {
+  print(tab(data.frame(Runs = nrow(stability), Mean_ARI = mean(stability$ari), Median_ARI = median(stability$ari),
+    Minimum_ARI = min(stability$ari), Maximum_ARI = max(stability$ari)), "Saved cluster stability summary (verify run provenance).", 4))
+  cat("\n\n")
+} else cat("**Pending:** validated cluster stability results are not available. No final ARI estimate is reported.\n\n")
+```
+
+# Interactive dashboard
+
+The R Shiny application (`dashboard/app.R`) has been prepared as a separate project component. It is designed to provide an overview, country and regional exploration, weekly growth, statistical analyses, machine-learning results and data-quality information. The application loads locally saved project outputs. Missing optional results are handled separately from required data.
+
+The dashboard is not embedded in this static report. The Shiny package was unavailable during preparation because of connectivity limitations. The application must be launched locally and checked for correct filtering, tables, plots, exports and consistency with the analytical results before it is described as tested or deployed.
+
+# Discussion and limitations
+
+Several conclusions follow from the historical analysis. Confirmed cases are concentrated in a small number of countries, and totals alone do not describe the relative outcomes or growth patterns. Reported recovery and active case percentages require particular caution when recoveries are zero or incomplete. Strong correlation between cases and deaths reflects the scale of reported outbreaks as well as a partial mathematical dependence between the variables. Regression diagnostics and held-out errors show why in-sample fit is not sufficient for choosing a model. Regional rank tests support differences in reported CFR distributions, but cannot attribute those differences to healthcare systems or demographics.
+
+The study has important limitations:
+
+- It is a historical cross-sectional snapshot, not a longitudinal epidemiological study.
+- It lacks population, age structure, testing coverage, treatment and health-system indicators. Comparisons are not adjusted for these factors.
+- CFR is based on reported confirmed cases, and may be affected by case ascertainment, reporting practices and unresolved active cases.
+- Zero recovery records, negative weekly changes, and extreme values may reflect reporting limitations. They are retained and explicitly flagged.
+- Country observations are not necessarily independent random samples; inference is exploratory and should not be generalized to future periods.
+- Regression estimates use same-period country data and cannot establish causation or forecast future deaths.
+- K-means is sensitive to feature selection, scaling, outliers, and the selected number of clusters; the final sensitivity and stability assessment is not yet confirmed.
+
+# Conclusion
+
+The project demonstrates a reproducible data science workflow for examining reported COVID-19 characteristics across countries and WHO regions. Exploratory analysis identifies the concentration of recorded cases and differences in outcomes and weekly growth. Statistical testing establishes strong associations and evidence of regional differences under the stated assumptions. Regression models illustrate the trade-offs between fit, residual behaviour and held-out error, while K-means and PCA provide interpretable descriptive country profiles. The results are useful for understanding the supplied dataset but do not constitute a medical risk assessment or forecast. Completing the clustering validation and testing the dashboard are the remaining practical steps before the project is finalized.
+
+# Reproducibility and references
+
+**Data source:** `r params$dataset_source`. Add the exact source, verified snapshot date and access information before submitting the report.
+
+**Software and methods:** R and its `stats` package (correlation, linear regression, Kruskal-Wallis and Wilcoxon tests, K-means, PCA), `dplyr`, `tidyr`, `ggplot2`, `cluster`, `knitr` and R Markdown. The project uses Duan's smearing approach for log-response retransformation. A standard reference for this method is Duan, N. (1983), *Smearing Estimate: A Nonparametric Retransformation Method*, Journal of the American Statistical Association, 78(383), 605–610. Dataset provenance and any course-required citation style should be checked before submission.
+
+```{r software-versions, echo=FALSE}
+packages <- c("dplyr", "tidyr", "ggplot2", "cluster", "knitr", "rmarkdown")
+tab(tibble(Software = c("R", packages), Version = c(as.character(getRversion()),
+  vapply(packages, function(p) if (requireNamespace(p, quietly = TRUE)) as.character(packageVersion(p)) else "Not installed", character(1)))),
+  "Software versions used for report generation.")
+```
+
+# Appendix: project source code
+
+The main report contains the analytical code in expandable chunks. The appendix additionally reproduces the saved R scripts, including data import and preparation, if they are available. It reads them as text rather than executing the scripts; this avoids overwriting saved project results or requiring Shiny or mclust to knit the report.
+
+```{r source-appendix, results='asis', echo=FALSE}
+if (isTRUE(params$include_source_code)) {
+  script_dir <- file.path(root, "scripts")
+  scripts <- if (dir.exists(script_dir)) sort(list.files(script_dir, pattern = "\\.[Rr]$", full.names = TRUE)) else character(0)
+  app_file <- file.path(root, "dashboard", "app.R")
+  if (file.exists(app_file)) scripts <- c(scripts, app_file)
+  if (!length(scripts)) cat("No saved scripts found in scripts/ or dashboard/. Include the original scripts before submission.\n")
+  for (f in scripts) {
+    code <- readLines(f, warn = FALSE, encoding = "UTF-8")
+    cat("\n\n## ", basename(f), "\n\n~~~~r\n", paste(code, collapse = "\n"), "\n~~~~\n\n", sep = "")
+  }
+} else cat("Source-code appendix disabled by report parameter.\n")
+```
