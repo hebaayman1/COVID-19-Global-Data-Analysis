@@ -596,3 +596,101 @@ evaluate_scenario <- function(data, scenario_name) {
   )
 }
 
+sensitivity_results <- bind_rows(
+  lapply(names(scenarios), function(name) {
+    
+    evaluate_scenario(
+      scenarios[[name]],
+      name
+    )
+  })
+)
+
+View(sensitivity_results)
+
+set.seed(42)
+
+n_runs <- 50
+
+stability_ari <- numeric(n_runs)
+
+for (i in 1:n_runs) {
+  
+  sample_index <- sample(
+    seq_len(nrow(clustered_countries)),
+    size = floor(
+      0.8 * nrow(clustered_countries)
+    ),
+    replace = FALSE
+  )
+  
+  sample_data <- clustered_countries[
+    sample_index, 
+  ]
+  
+  sample_features <- sample_data %>%
+    select(all_of(cluster_feature_names))
+  
+  sample_scaled <- scale(sample_features)
+  
+  sample_model <- kmeans(
+    sample_scaled,
+    centers = 4,
+    nstart = 50,
+    iter.max = 100
+  )
+  
+  stability_ari[i] <-
+    mclust::adjustedRandIndex(
+      sample_data$cluster,
+      sample_model$cluster
+    )
+}
+
+stability_results <- tibble(
+  run = 1:n_runs,
+  ari = stability_ari
+)
+
+summary(stability_results$ari)
+
+
+stability_plot <- ggplot(
+  stability_results,
+  aes(x = ari)
+) +
+  geom_histogram(
+    bins = 15,
+    fill = "steelblue",
+    color = "white"
+  ) +
+  labs(
+    title = "K-Means Cluster Stability",
+    subtitle = "50 runs using 80% random subsamples",
+    x = "Adjusted Rand Index",
+    y = "Frequency"
+  ) +
+  theme_minimal()
+
+print(stability_plot)
+
+
+write_csv(
+  sensitivity_results,
+  "results/cluster_sensitivity.csv"
+)
+
+write_csv(
+  stability_results,
+  "results/cluster_stability.csv"
+)
+
+ggsave(
+  "visualizations/cluster_stability.png",
+  plot = stability_plot,
+  width = 8,
+  height = 5,
+  dpi = 300
+)
+
+
