@@ -181,3 +181,326 @@ ggsave(
   height = 5,
   dpi = 300
 )
+
+# ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+optimal_k <- 4
+
+final_model <- kmeans_models[[optimal_k]]
+
+print(final_model)
+# Number of countries in each cluster
+final_model$size
+
+# Cluster centers
+final_model$centers
+
+# Within-cluster sum of squares
+final_model$tot.withinss
+
+# Between-cluster variance proportion
+final_model$betweenss /
+  final_model$totss
+
+
+clustered_countries <- clustering_data %>%
+  mutate(
+    cluster = factor(final_model$cluster)
+  )
+
+View(clustered_countries)
+
+clustered_countries %>%
+  count(cluster) %>%
+  mutate(
+    percentage = n / sum(n) * 100
+  )
+stopifnot(
+  nrow(clustered_countries) == 187,
+  n_distinct(clustered_countries$country) == 187,
+  n_distinct(clustered_countries$cluster) == 4,
+  !anyNA(clustered_countries$cluster)
+)
+
+cluster_profile <- clustered_countries %>%
+  group_by(cluster) %>%
+  summarise(
+    countries = n(),
+    
+    mean_cfr = mean(cfr),
+    median_cfr = median(cfr),
+    
+    mean_recovery = mean(recovery_rate),
+    median_recovery = median(recovery_rate),
+    
+    mean_growth = mean(weekly_growth_pct),
+    median_growth = median(weekly_growth_pct),
+    
+    zero_recovered_countries =
+      sum(zero_recovered_flag),
+    
+    negative_growth_countries =
+      sum(negative_growth_flag),
+    
+    .groups = "drop"
+  ) %>%
+  mutate(
+    country_share_pct =
+      countries / sum(countries) * 100
+  )
+
+View(cluster_profile)
+
+cluster_centers <- as.data.frame(
+  final_model$centers
+) %>%
+  rownames_to_column("cluster") %>%
+  pivot_longer(
+    cols = -cluster,
+    names_to = "feature",
+    values_to = "z_score"
+  )
+
+View(cluster_centers)
+
+cluster_profile_plot <- ggplot(
+  cluster_centers,
+  aes(
+    x = feature,
+    y = cluster,
+    fill = z_score
+  )
+) +
+  geom_tile(color = "white") +
+  geom_text(
+    aes(label = round(z_score, 2)),
+    size = 4
+  ) +
+  scale_fill_gradient2(
+    low = "steelblue",
+    mid = "white",
+    high = "firebrick",
+    midpoint = 0
+  ) +
+  labs(
+    title = "COVID-19 Cluster Profiles",
+    subtitle = "Standardized cluster centers",
+    x = "Feature",
+    y = "Cluster",
+    fill = "Z-score"
+  ) +
+  theme_minimal()
+
+print(cluster_profile_plot)
+
+cluster_regions <- clustered_countries %>%
+  count(cluster, who_region) %>%
+  group_by(cluster) %>%
+  mutate(
+    percentage = n / sum(n) * 100
+  ) %>%
+  ungroup()
+
+View(cluster_regions)
+
+cluster_regions_plot <- ggplot(
+  cluster_regions,
+  aes(
+    x = cluster,
+    y = percentage,
+    fill = who_region
+  )
+) +
+  geom_col() +
+  labs(
+    title = "WHO Region Composition by Cluster",
+    x = "Cluster",
+    y = "Percentage of Countries",
+    fill = "WHO Region"
+  ) +
+  scale_y_continuous(
+    labels = scales::label_number(suffix = "%")
+  ) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+
+print(cluster_regions_plot)
+
+final_silhouette <- silhouette(
+  final_model$cluster,
+  dist(cluster_scaled)
+)
+
+
+clustered_countries <- clustered_countries %>%
+  mutate(
+    silhouette_width = final_silhouette[, 3]
+  )
+
+
+cluster_quality <- clustered_countries %>%
+  group_by(cluster) %>%
+  summarise(
+    countries = n(),
+    
+    mean_silhouette =
+      mean(silhouette_width),
+    
+    min_silhouette =
+      min(silhouette_width),
+    
+    negative_silhouette =
+      sum(silhouette_width < 0),
+    
+    .groups = "drop"
+  )
+
+View(cluster_quality)
+
+
+uncertain_countries <- clustered_countries %>%
+  filter(silhouette_width < 0) %>%
+  arrange(silhouette_width)
+
+View(uncertain_countries)
+
+
+pca_model <- prcomp(
+  cluster_scaled,
+  center = FALSE,
+  scale. = FALSE
+)
+
+summary(pca_model)
+
+explained_variance <-
+  pca_model$sdev^2 /
+  sum(pca_model$sdev^2) * 100
+
+explained_variance
+
+sum(explained_variance[1:2])
+
+
+pca_model$rotation
+
+
+pca_data <- as.data.frame(
+  pca_model$x
+) %>%
+  mutate(
+    country = clustered_countries$country,
+    who_region = clustered_countries$who_region,
+    cluster = clustered_countries$cluster
+  )
+
+View(pca_data)
+
+
+pca_plot <- ggplot(
+  pca_data,
+  aes(
+    x = PC1,
+    y = PC2,
+    color = cluster
+  )
+) +
+  geom_point(
+    size = 3,
+    alpha = 0.8
+  ) +
+  labs(
+    title = "COVID-19 Country Clustering",
+    subtitle = "K-Means Clustering (K = 4)",
+    
+    x = paste0(
+      "PC1 (",
+      round(explained_variance[1], 2),
+      "%)"
+    ),
+    
+    y = paste0(
+      "PC2 (",
+      round(explained_variance[2], 2),
+      "%)"
+    ),
+    
+    color = "Cluster"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+
+print(pca_plot)
+
+
+write_csv(
+  clustered_countries,
+  "results/clustered_countries.csv"
+)
+
+write_csv(
+  cluster_profile,
+  "results/cluster_profile.csv"
+)
+
+write_csv(
+  cluster_centers,
+  "results/cluster_centers.csv"
+)
+
+write_csv(
+  cluster_regions,
+  "results/cluster_regions.csv"
+)
+
+write_csv(
+  cluster_quality,
+  "results/cluster_quality.csv"
+)
+
+write_csv(
+  pca_data,
+  "results/pca_data.csv"
+)
+
+saveRDS(
+  final_model,
+  "results/kmeans_model.rds"
+)
+
+saveRDS(
+  pca_model,
+  "results/pca_model.rds"
+)
+
+saveRDS(
+  list(
+    features = colnames(cluster_scaled),
+    center = attr(cluster_scaled, "scaled:center"),
+    scale = attr(cluster_scaled, "scaled:scale")
+  ),
+  "results/clustering_preprocessing.rds"
+)
+
+ggsave(
+  "visualizations/cluster_profiles.png",
+  plot = cluster_profile_plot,
+  width = 8,
+  height = 6,
+  dpi = 300
+)
+
+ggsave(
+  "visualizations/cluster_regions.png",
+  plot = cluster_regions_plot,
+  width = 10,
+  height = 6,
+  dpi = 300
+)
+
+ggsave(
+  "visualizations/pca_clusters.png",
+  plot = pca_plot,
+  width = 10,
+  height = 7,
+  dpi = 300
+)
