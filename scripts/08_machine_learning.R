@@ -504,3 +504,95 @@ ggsave(
   height = 7,
   dpi = 300
 )
+
+
+summary(pca_model)
+
+
+install.packages("mclust")
+
+# Define Sensitivity Scenarios
+
+
+cluster_feature_names <- c(
+  "cfr",
+  "recovery_rate",
+  "weekly_growth_pct"
+)
+
+scenarios <- list(
+  
+  original = clustered_countries,
+  
+  no_zero_recoveries = clustered_countries %>%
+    filter(!zero_recovered_flag),
+  
+  no_extreme_growth = clustered_countries %>%
+    filter(weekly_growth_pct <= 100),
+  
+  exclude_both = clustered_countries %>%
+    filter(
+      !zero_recovered_flag,
+      weekly_growth_pct <= 100
+    ),
+  
+  minimum_weekly_cases = clustered_countries %>%
+    semi_join(
+      covid %>%
+        filter(confirmed_last_week >= 1000),
+      by = "country"
+    )
+)
+
+
+evaluate_scenario <- function(data, scenario_name) {
+  
+  features <- data %>%
+    select(all_of(cluster_feature_names))
+  
+  scaled <- scale(features)
+  
+  distances <- dist(scaled)
+  
+  set.seed(42)
+  
+  k_values <- 2:8
+  
+  models <- lapply(k_values, function(k) {
+    kmeans(
+      scaled,
+      centers = k,
+      nstart = 50,
+      iter.max = 100
+    )
+  })
+  
+  scores <- sapply(models, function(model) {
+    
+    sil <- cluster::silhouette(
+      model$cluster,
+      distances
+    )
+    
+    mean(sil[, 3])
+  })
+  
+  best_index <- which.max(scores)
+  
+  model_k4 <- models[[which(k_values == 4)]]
+  
+  ari <- mclust::adjustedRandIndex(
+    data$cluster,
+    model_k4$cluster
+  )
+  
+  tibble(
+    scenario = scenario_name,
+    countries = nrow(data),
+    best_k = k_values[best_index],
+    best_silhouette = scores[best_index],
+    silhouette_k4 = scores[k_values == 4],
+    ari_k4 = ari
+  )
+}
+
