@@ -5,11 +5,12 @@
 ![R](https://img.shields.io/badge/R-Data%20Science-276DC3?logo=r&logoColor=white)
 ![Workflow](https://img.shields.io/badge/Workflow-Tidyverse-447099)
 ![Report](https://img.shields.io/badge/R%20Markdown-Rendered-23856D)
+![Clustering](https://img.shields.io/badge/Clustering-Validation%20completed-23856D)
 ![Dashboard](https://img.shields.io/badge/Shiny-Testing%20pending-D97706)
 
 This project explores reported COVID-19 cases, outcomes and weekly growth across countries and World Health Organization (WHO) regions. It implements a reproducible data science workflow, from Excel data preparation and exploratory analysis to statistical testing, regression evaluation, K-means clustering and principal component analysis (PCA).
 
-The project includes a rendered R Markdown report and a locally runnable R Shiny dashboard implementation. The report has been successfully generated; the dashboard runtime and final clustering sensitivity and stability analyses still need validation.
+The project includes a successfully rendered R Markdown report and an R Shiny dashboard implementation. Clustering sensitivity and subsampling stability analyses have now been completed. The four-cluster model is retained as the primary descriptive model, with a three-cluster alternative under specific sensitivity scenarios. The report needs to be updated and rendered again to incorporate the latest validation outputs, and local dashboard testing remains pending.
 
 > **Scope:** This is a historical, cross-sectional dataset, not a live COVID-19 monitoring system or a clinical risk assessment. The report generation date is not the date of the underlying COVID-19 observations.
 
@@ -23,7 +24,6 @@ The project includes a rendered R Markdown report and a locally runnable R Shiny
 - [Getting started](#getting-started)
 - [Report and dashboard](#report-and-dashboard)
 - [Limitations](#limitations)
-- [Project status](#project-status)
 - [References and author](#references-and-author)
 
 ## Research questions
@@ -84,11 +84,11 @@ Aggregate regional and global rates are calculated using summed numerators and d
 | Feature engineering | `05_feature_engineering.R` | Derived relative indicators and validation |
 | Exploratory analysis | `06_eda.R` | Rankings, distributions, IQR outliers, regional comparisons and correlations |
 | Statistical analysis | `07_statistical_analysis.R` | Correlation tests, regression, diagnostics, 10-fold CV and regional rank tests |
-| Machine learning | `08_machine_learning.R` | Standardization, elbow method, silhouette analysis, K-means and PCA |
+| Machine learning | `08_machine_learning.R` | Standardization, elbow method, silhouette analysis, K-means, PCA, sensitivity and ARI stability analysis |
 
 ## Key findings
 
-The following values come from the successfully rendered report, not from current epidemiological statistics.
+The following values come from the successfully rendered report and the subsequently generated clustering sensitivity and stability outputs. They are historical dataset results, not current epidemiological statistics.
 
 ### Global overview
 
@@ -154,7 +154,50 @@ The elbow method and average silhouette analysis supported **K = 4** within the 
 
 ![Country clusters projected onto two principal components](visualizations/pca_clusters.png)
 
-Cluster 4 contains Papua New Guinea, Gambia and the Bahamas. Its small membership and extreme growth rates warrant further sensitivity testing. PCA is used for visualization, not as the input to the K-means model. The cluster names describe recorded characteristics, not medical risk categories. The selected four-cluster model is provisional until the planned robustness checks are completed.
+Cluster 4 contains Papua New Guinea, Gambia and the Bahamas. Its small membership and extreme growth rates are important when interpreting the clustering results. PCA is used for visualization, not as the input to the K-means model. The cluster names describe recorded characteristics, not medical risk categories. Three countries in Cluster 3 have negative silhouette widths, which indicates some ambiguity in cluster membership.
+
+### Cluster sensitivity and stability
+
+#### Sensitivity analysis
+
+Five scenarios were evaluated to determine how the clustering responds to zero reported recoveries, unusually high weekly growth and small previous-week case counts. For each scenario, the three features were standardized again, K-means was refitted and average silhouette scores were compared for K = 2–8. The Adjusted Rand Index (ARI) compares the original four-cluster partition with the refitted K = 4 partition for the countries retained in that scenario; it does not compare the original model directly with the best-K model when best K is 3.
+
+| Scenario | Countries | Best K | Best silhouette | Silhouette at K = 4 | ARI at K = 4 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Complete dataset | 187 | 4 | 0.4271 | 0.4271 | 1.0000 |
+| Exclude zero reported recoveries | 181 | 4 | 0.4389 | 0.4389 | 0.9590 |
+| Exclude weekly growth > 100% | 184 | 3 | 0.4432 | 0.4117 | 0.8117 |
+| Exclude both conditions | 178 | 3 | 0.4361 | 0.3584 | 0.6339 |
+| Previous-week confirmed cases ≥ 1,000 | 142 | 3 | 0.4371 | 0.4133 | 0.7452 |
+
+Excluding the six countries with zero recorded recoveries retained K = 4 and produced an ARI of 0.9590. Excluding the three countries with weekly growth above 100% instead favored K = 3. Restricting the analysis to countries with at least 1,000 previous-week confirmed cases also favored three clusters. These exploratory scenarios indicate that the fourth cluster is strongly influenced by extreme weekly growth and that the preferred number of clusters depends on the analytical sample. They do not prove that the excluded observations are erroneous.
+
+#### Subsampling stability
+
+The four-cluster model was refitted in 50 random subsamples, each containing 149 countries (80% of 187, rounded down), sampled without replacement. Features were standardized separately for each subsample. ARI measures agreement with the original partition on the shared countries, regardless of cluster numbering.
+
+| Metric | Result |
+| --- | ---: |
+| Number of runs | 50 |
+| Countries per run | 149 |
+| Mean ARI | 0.9557 |
+| Median ARI | 0.9749 |
+| Standard deviation (sample) | 0.0691 |
+| Minimum ARI | 0.6820 |
+| Maximum ARI | 1.0000 |
+| Runs with ARI ≥ 0.90 | 45/50 (90%) |
+| Runs with ARI ≥ 0.95 | 38/50 (76%) |
+| Runs with ARI = 1 | 16/50 (32%) |
+
+![K-means stability across 50 random subsamples](visualizations/cluster_stability.png)
+
+The high average and median ARI indicate strong overall agreement under random subsampling. A small number of lower scores show that the solution is not perfectly stable. ARI is a partition-agreement measure, not classification accuracy or a measure of performance on future data.
+
+#### Final model selection
+
+**K = 4 is retained as the primary model** for the complete 187-country dataset because both the elbow and silhouette analyses support it and it preserves the exceptional high-growth profile. **K = 3 is documented as an alternative** when extreme growth observations are excluded or the previous-week case threshold is applied. The model is generally stable under random subsampling, but the sensitivity results show that it is not invariant to targeted changes in the dataset.
+
+Validation outputs: [sensitivity results](results/cluster_sensitivity.csv) and [stability results](results/cluster_stability.csv).
 
 ## Project structure
 
@@ -186,8 +229,11 @@ The expected repository layout follows the paths used by the R scripts, report a
 │   ├── model_comparison.csv
 │   ├── cluster_profile.csv
 │   ├── cluster_quality.csv
-│   └── clustered_countries.csv
+│   ├── clustered_countries.csv
+│   ├── cluster_sensitivity.csv
+│   └── cluster_stability.csv
 ├── visualizations/                  # Generated PNG figures
+│   └── cluster_stability.png
 ├── dashboard/
 │   └── app.R
 ├── reports/
@@ -211,7 +257,7 @@ Install the core R packages once, when an internet connection is available:
 install.packages(c("readxl", "tidyverse", "cluster", "rmarkdown", "knitr"))
 ```
 
-Optional components:
+Additional packages for the dashboard and clustering validation:
 
 ```r
 install.packages("shiny")   # Interactive dashboard
@@ -244,9 +290,15 @@ source("scripts/06_eda.R")
 source("scripts/07_statistical_analysis.R")
 ```
 
-The scripts include interactive inspection calls such as `View()`. Run them in RStudio and review the outputs between stages. In script 07, use the final corrected cross-validation loop, then regenerate the metrics, comparison plot and saved CSV outputs from that result. Check that there are 187 distinct countries and no duplicates before saving.
+The scripts include interactive inspection calls such as `View()`. Run them in RStudio and review the outputs between stages. In script 07, use the final corrected cross-validation loop, then regenerate the metrics, comparison plot and saved CSV outputs from that result. Check that there are exactly 187 rows, 187 distinct countries and no duplicates before saving. The earlier exported CV files contained 205 rows (18 duplicate records), while the rendered report verified the corrected 187-country result. Ensure that no older CSV or plot remains in the repository.
 
-Run `scripts/08_machine_learning.R` through the K-means, cluster profiling, PCA and output-saving sections. The later sensitivity and stability sections require `mclust`. If it is unavailable, stop before that optional section. Once installed, run the remaining sections using the same session or rerun the complete script.
+With `mclust` installed, run the complete machine-learning script, including the sensitivity and stability sections:
+
+```r
+source("scripts/08_machine_learning.R")
+```
+
+If `mclust` is unavailable, the baseline K-means and PCA sections can still be run separately. The completed validation results are saved in `results/cluster_sensitivity.csv` and `results/cluster_stability.csv`, and the histogram is saved in `visualizations/cluster_stability.png`. Use those exact filenames (without download suffixes such as `(1)`) so the report and dashboard can find them. Recalculate the validation outputs whenever the baseline model or input dataset changes.
 
 The report can also be generated directly from `data/processed/covid_features.rds` (or its CSV fallback), without rerunning every analysis script.
 
@@ -257,7 +309,7 @@ The report can also be generated directly from `data/processed/covid_features.rd
 - [Report source (.Rmd)](reports/covid19_final_report.Rmd)
 - [Rendered report (.html)](reports/covid19_final_report.html) — download and open locally in a browser if GitHub displays HTML as source code.
 
-The rendered report contains 14 main sections, 32 analytical tables, 27 figures and a source-code appendix. It recalculates core analytical results, includes the model diagnostics and records any unavailable optional validation outputs.
+The previous rendered report contains 14 main sections, 32 analytical tables, 27 figures and a source-code appendix. The report recalculates core analytical results, includes model diagnostics and can read the saved sensitivity and stability CSV files. Update the report narrative and knit it again to incorporate the completed validation results; the existing HTML predates those outputs.
 
 From the project root:
 
@@ -265,7 +317,7 @@ From the project root:
 rmarkdown::render("reports/covid19_final_report.Rmd")
 ```
 
-Alternatively, open the `.Rmd` file in RStudio and select **Knit to HTML**. Before final submission, complete the source and snapshot-date parameters, update the author metadata as required, and revise the completion-status note after validation. The HTML embeds the figures; displaying some mathematical notation may require MathJax connectivity.
+Alternatively, open the `.Rmd` file in RStudio and select **Knit to HTML**. Before re-rendering, update the executive summary, clustering interpretation, sensitivity and stability section, discussion and conclusion to reflect the completed analyses. Complete the source and snapshot-date parameters and the student metadata before final submission. The HTML embeds the figures; displaying some mathematical notation may require MathJax connectivity.
 
 ### Interactive R Shiny dashboard
 
@@ -278,7 +330,7 @@ The implementation in `dashboard/app.R` is designed to provide seven analytical 
 | Regional Analysis | Comparisons across WHO regions |
 | Weekly Growth | Absolute and relative weekly changes |
 | Statistical Analysis | Correlation, regression, cross-validation and regional inference |
-| Machine Learning | Cluster profiles, silhouette analysis and PCA |
+| Machine Learning | Cluster profiles, silhouette analysis, PCA, sensitivity and stability results |
 | Data Quality | Missingness, anomalies and validation |
 
 To launch the dashboard from the project root after installing Shiny:
@@ -287,7 +339,7 @@ To launch the dashboard from the project root after installing Shiny:
 shiny::runApp("dashboard")
 ```
 
-The application reads the processed dataset and saved project outputs. Missing optional clustering-validation results do not prevent the core dashboard from being used. The application has not yet been runtime-tested or deployed; verify its filters, plots, tables, downloads and consistency with the report before publishing it.
+The application reads the processed dataset and saved project outputs, including `cluster_sensitivity.csv` and `cluster_stability.csv`. No dashboard code change is required solely to load these newly available results when they are saved at the expected paths. Restart the application to reload the files and verify the Machine Learning page. The dashboard has not yet been runtime-tested or deployed; verify its filters, plots, tables, downloads and consistency with the updated report before publishing it.
 
 ## Limitations
 
@@ -296,21 +348,7 @@ The application reads the processed dataset and saved project outputs. Missing o
 - CFR uses reported confirmed cases as the denominator and may be influenced by reporting practices and unresolved active cases.
 - Zero recorded recoveries and negative weekly change may reflect reporting limitations. Very small previous-week counts can produce extreme percentage growth.
 - Country observations are not necessarily independent random samples. Statistical inference is exploratory and does not establish causality.
-- K-means depends on feature selection, scaling and outliers. The silhouette score indicates remaining overlap; the proposed four-cluster structure is not a validated clinical classification.
-
-## Project status
-
-- [x] Data import, understanding, cleaning and transformation
-- [x] Feature engineering and data quality checks
-- [x] Exploratory data analysis and statistical inference
-- [x] Regression evaluation and corrected cross-validation verified in the rendered report
-- [x] Baseline K-means clustering, cluster profiles and PCA
-- [x] R Markdown report successfully rendered to HTML
-- [x] R Shiny dashboard code prepared
-- [ ] Complete clustering sensitivity and subsampling stability analysis using Adjusted Rand Index
-- [ ] Test the dashboard locally and verify its outputs
-- [ ] Confirm the original dataset source, snapshot date and redistribution terms
-- [ ] Update report metadata, references and final completion status
+- K-means depends on feature selection, scaling and outliers. The silhouette score indicates remaining overlap. The preferred number of clusters drops to three in several sensitivity scenarios, and the high overall subsampling ARI does not imply robustness to all changes. The four-cluster structure is descriptive, not a validated clinical classification.
 
 ## References and author
 
@@ -322,10 +360,10 @@ The application reads the processed dataset and saved project outputs. Missing o
 - Tidyverse: <https://www.tidyverse.org/>
 - ggplot2: <https://ggplot2.tidyverse.org/>
 - R package `cluster`: <https://cran.r-project.org/package=cluster>
+- R package `mclust` (Adjusted Rand Index): <https://cran.r-project.org/package=mclust>
 - R Markdown: <https://rmarkdown.rstudio.com/>
 - Shiny: <https://shiny.posit.co/>
 
 ### Author
 
 **Heba Ayman Ramadan Musleh**  
-MSc in Data Science & AI

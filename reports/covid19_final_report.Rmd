@@ -129,7 +129,7 @@ spearman_test <- cor.test(covid$confirmed, covid$deaths, method = "spearman", ex
 The processed dataset contains **`r global$countries` countries and regions**, grouped into **`r global$regions` WHO regions**, with `r fmt(global$confirmed)` confirmed cases and `r fmt(global$deaths)` reported deaths. The overall reported case fatality ratio is `r pct(global$cfr)` and the recovery percentage is `r pct(global$recovery_rate)`. Confirmed cases and deaths exhibit a strong positive association (Pearson r = `r fmt(unname(pearson_test$estimate), 4)`; Spearman rho = `r fmt(unname(spearman_test$estimate), 4)`). The regression comparison evaluates held-out countries on the original death-count scale. K-means clustering identifies descriptive profiles rather than clinical risk categories.
 
 <div class="report-note">
-**Scope and completion status.** All statistics refer to the supplied historical data, not current COVID-19 surveillance. The final clustering sensitivity and stability outputs, and live testing of the Shiny application, remain pending until the required libraries and results are available. The dataset source, snapshot date and student details must be completed before submission. If validated sensitivity and stability files are later added, their summaries will appear automatically in the corresponding section; this status note should then be updated.
+**Scope and completion status.** All statistics refer to the supplied historical data, not current COVID-19 surveillance. The clustering sensitivity and stability analyses have been completed. The four-cluster model achieved a mean Adjusted Rand Index (ARI) of 0.9557 across 50 subsampling runs. Live testing of the Shiny application remains pending.
 </div>
 
 # Introduction and research objectives
@@ -648,7 +648,7 @@ tab(clustered %>% filter(cluster == extreme_cluster) %>%
   arrange(desc(weekly_growth_pct)), "Members of the highest-growth cluster.", 2)
 ```
 
-The overall average silhouette is `r fmt(mean(clustered$silhouette_width), 4)`. There are `r sum(clustered$silhouette_width < 0)` countries with negative silhouette values. Silhouette describes relative cohesion and separation, not a supervised accuracy measure. The small high-growth group may be driven by outliers; stability and sensitivity testing are needed before the partition can be treated as robust.
+The overall average silhouette is `r fmt(mean(clustered$silhouette_width), 4)`. There are `r sum(clustered$silhouette_width < 0)` countries with negative silhouette values. Silhouette describes relative cohesion and separation, not a supervised accuracy measure. The sensitivity analysis confirms that the small high-growth cluster is strongly influenced by extreme weekly growth observations. Excluding these observations results in a preferred three-cluster solution.
 
 ## Geographical composition
 
@@ -677,9 +677,7 @@ ggplot(pca_data, aes(PC1, PC2, color = cluster)) + geom_point(size = 2.5, alpha 
 
 The first two components retain `r pct(sum(variance[1:2]))` of total standardized feature variance. PCA is used for visualization; K-means was trained on all three standardized features. Distances and apparent overlap in the two-dimensional projection do not capture all the original information.
 
-## Sensitivity and stability: completion status
-
-The planned sensitivity analysis refits the model under several scenarios, including exclusion of zero reported recoveries, exclusion of growth above 100%, exclusion of both, and restriction to countries with at least 1,000 previous-week confirmed cases. The planned stability analysis compares the four-cluster partition with repeated 80% subsamples using the Adjusted Rand Index (ARI), a label-invariant measure of agreement.
+## Sensitivity and stability Analysis
 
 ```{r stability-optional, results='asis', echo=FALSE}
 sensitivity <- read_result("cluster_sensitivity.csv")
@@ -699,6 +697,7 @@ if (stability_ok) {
   cat("\n\n")
 } else cat("**Pending:** validated cluster stability results are not available. No final ARI estimate is reported.\n\n")
 ```
+The sensitivity analysis supported four clusters for the complete dataset and after excluding countries with zero reported recoveries. However, excluding extreme weekly growth observations resulted in a preferred three-cluster solution. Across 50 random subsampling runs, the mean ARI was 0.9557 and the median was 0.9749. A total of 90% of the runs achieved an ARI of at least 0.90. Based on these findings, K = 4 was retained as the primary model, while K = 3 was documented as an alternative under specific sensitivity scenarios.
 
 # Interactive dashboard
 
@@ -718,11 +717,11 @@ The study has important limitations:
 - Zero recovery records, negative weekly changes, and extreme values may reflect reporting limitations. They are retained and explicitly flagged.
 - Country observations are not necessarily independent random samples; inference is exploratory and should not be generalized to future periods.
 - Regression estimates use same-period country data and cannot establish causation or forecast future deaths.
-- K-means is sensitive to feature selection, scaling, outliers, and the selected number of clusters; the final sensitivity and stability assessment is not yet confirmed.
+- K-means is sensitive to feature selection, scaling, outliers, and the selected number of clusters; K-means is sensitive to feature selection, scaling, outliers, and the selected number of clusters. Although the model demonstrated high overall stability, extreme weekly growth observations influenced the preferred number of clusters.
 
 # Conclusion
 
-The project demonstrates a reproducible data science workflow for examining reported COVID-19 characteristics across countries and WHO regions. Exploratory analysis identifies the concentration of recorded cases and differences in outcomes and weekly growth. Statistical testing establishes strong associations and evidence of regional differences under the stated assumptions. Regression models illustrate the trade-offs between fit, residual behaviour and held-out error, while K-means and PCA provide interpretable descriptive country profiles. The results are useful for understanding the supplied dataset but do not constitute a medical risk assessment or forecast. Completing the clustering validation and testing the dashboard are the remaining practical steps before the project is finalized.
+The project demonstrates a reproducible data science workflow for examining reported COVID-19 characteristics across countries and WHO regions. Exploratory analysis identifies the concentration of recorded cases and differences in outcomes and weekly growth. Statistical testing establishes strong associations and evidence of regional differences under the stated assumptions. Regression models illustrate the trade-offs between fit, residual behaviour and held-out error, while K-means and PCA provide interpretable descriptive country profiles.The sensitivity and stability analyses supported retaining the four-cluster model while identifying its limitations. Testing the interactive dashboard remains a final practical step before project completion.
 
 # Reproducibility and references
 
