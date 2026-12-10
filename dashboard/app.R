@@ -1,5 +1,3 @@
-install.packages("shiny")
-
 library(shiny)
 library(ggplot2)
 
@@ -605,51 +603,4 @@ server <- function(input, output, session) {
 }
 
 # 5. Launch ------------------------------------------------------------------
-shinyApp(ui = ui, server = server)
-
-    ),
-    
-    mainPanel(
-      
-      h3("Global Overview"),
-      
-      tableOutput("summary_table")
-      
-    )
-  )
-)
-
-# Server
-server <- function(input, output) {
-  
-  filtered_data <- reactive({
-    
-    if (input$region == "All regions") {
-      
-      covid
-      
-    } else {
-      
-      covid %>%
-        filter(who_region == input$region)
-      
-    }
-  })
-  
-  output$summary_table <- renderTable({
-    
-    filtered_data() %>%
-      summarise(
-        Countries = n_distinct(country),
-        Confirmed = sum(confirmed),
-        Deaths = sum(deaths),
-        Recovered = sum(recovered),
-        Active = sum(active)
-      )
-    
-  }, digits = 0)
-  
-}
-
-# Run Application
 shinyApp(ui = ui, server = server)
